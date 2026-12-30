@@ -17,6 +17,7 @@ vector game-selection page.
 
 ## What's new
 
+- **v1.12** — new **CONTROLS** page (F1): assign gamepad, yoke and mouse buttons in the game, including the mouse button that fires the tow cable. **F1 now pauses the game**, F1 again resumes.
 - **v1.11** — bloom (glow) fix: the halo was barely visible on red and blue beams. Your ship, your lasers and the red enemy fire now glow like the rest.
 - **v1.10** — bloom (glow) added to both games, **GLOW** line in the options menu (F1).
 
@@ -53,7 +54,7 @@ Windows SmartScreen or an antivirus may ask you to confirm the first launch.
 | **Smoothness** | `DISPLAY 120HZ+` redraws at the monitor's refresh rate and recomputes the phosphor decay every frame; game speed is unchanged. |
 | **Glow** | A soft halo around the beams, like a vector monitor. The **GLOW** line of the options menu sets it from OFF to 10 (default 4). `ARCADE` presets turn it off. |
 | **Autofire** | Hold a trigger to fire repeatedly; rate 1–30 shots/s. |
-| **Controllers** | Mouse, keyboard, gamepads and flight yokes (GRS Star Wars Flight Yoke included). Every connected controller is read; buttons are remappable in the `.ini`. |
+| **Controllers** | Mouse, keyboard, gamepads and flight yokes (GRS Star Wars Flight Yoke included). Every connected controller is read; buttons are assigned in the game (**F1 → CONTROLS**). |
 | **Game selection page** | Both title logos, framed, drawn as vectors, with the Star Wars attract-mode theme playing in a loop. The logos and the music are produced by the games themselves on first run, so the page contains no ROM data. |
 | **Fullscreen** | Both games and the selection page start in borderless fullscreen (**Alt+Enter** toggles). |
 | **Clean audio** | XAudio2 stream fixed (no crackle). |
@@ -95,7 +96,7 @@ Created next to the exe as you play: `starwars.ini` / `esb.ini` /
 | Fire (triggers) | left button · Star Wars: right button too | Left Ctrl, Alt | 1, 2 |
 | Thumb buttons — Star Wars: fire · **ESB: tow cable** | ESB: right & middle buttons | Space, Shift | 3, 4 |
 | Insert coin | — | 5 | 7 |
-| Options menu | — | F1 | — |
+| Options menu (pauses the game, F1 again resumes) | — | F1 | — |
 | Quit | — | Esc | — |
 
 In ESB the **tow cable** is fired from the yoke's thumb buttons, exactly as on
@@ -103,6 +104,8 @@ the cabinet; autofire never applies to them, so a held button does not spend
 all four cables.
 
 ### Remapping a controller
+
+Buttons of your gamepad, yoke and mouse are set in the game: **F1 → CONTROLS**, pick an action, press Enter, then the button. The same settings are stored in the `.ini`:
 
 In `starwars.ini` / `esb.ini`, section `[joystick]`:
 

@@ -395,6 +395,7 @@ static int    glow_level;               /* [vector] glow: halo around the beams,
 
 /* in-game vector options menu (defined after the input section) */
 static int  menu_active;
+static int  menu_page;                       /* 0 = options, 1 = controller buttons */
 static void menu_emit(void);
 static void menu_update(void);
 static int  menu_esc;                        /* Esc closed the menu: it must be let go before it quits */
@@ -585,6 +586,9 @@ static float autofire_hz = 10.0f;         /* [input] autofire_hz: salvoes per se
 enum { JB_FIRE_R, JB_FIRE_L, JB_THUMB_R, JB_THUMB_L, JB_COIN, JB_COUNT };
 static const char *const joy_button_key[JB_COUNT] = { "button_fire_r", "button_fire_l", "button_thumb_r", "button_thumb_l", "button_coin" };
 static int joy_button[JB_COUNT] = { 0, 1, 2, 3, 6 };   /* 0-based */
+/* mouse_b bits (1 left, 2 right, 4 middle) for FIRE, and for the second action:
+   left guns in Star Wars, tow cable in Empire */
+static int mouse_fire = 1, mouse_second = 2;
 static char joy_ignore[256];              /* [joystick] ignore: device names to skip, ';'-separated */
 
 static int joy_ignored(int d)
@@ -696,6 +700,8 @@ static int plat_init(void)
         joy_button[f] = get_config_int("joystick", joy_button_key[f], joy_button[f] + 1) - 1;
         set_config_int("joystick", joy_button_key[f], joy_button[f] + 1);
     }
+    mouse_fire   = get_config_int("mouse", "button_fire", 1) & 7;
+    mouse_second = get_config_int("mouse", "button_second", game_esb ? 6 : 2) & 7;
     {
         char *s = get_config_string("joystick", "ignore", "");
         snprintf(joy_ignore, sizeof joy_ignore, "%s", s ? s : "");
@@ -902,11 +908,11 @@ void plat_input_poll(plat_inputs *in)
         if (yoke_y < 0.0) yoke_y = 0.0;
         if (yoke_y > 255.0) yoke_y = 255.0;
 
-        in->fire_r  = (key[KEY_LCONTROL] || (mouse_b & 1)) ? 1 : 0;
+        in->fire_r  = (key[KEY_LCONTROL] || (mouse_b & mouse_fire)) ? 1 : 0;
         /* ESB fires the tow cable from the thumb buttons, so there the second mouse button is one */
-        in->fire_l  = (key[KEY_ALT] || (!game_esb && (mouse_b & 2))) ? 1 : 0;
-        in->thumb_r = (key[KEY_SPACE] || (game_esb && (mouse_b & 2))) ? 1 : 0;
-        in->thumb_l = (key[KEY_LSHIFT] || key[KEY_RSHIFT] || (game_esb && (mouse_b & 4))) ? 1 : 0;
+        in->fire_l  = (key[KEY_ALT] || (!game_esb && (mouse_b & mouse_second))) ? 1 : 0;
+        in->thumb_r = (key[KEY_SPACE] || (game_esb && (mouse_b & mouse_second & 3))) ? 1 : 0;
+        in->thumb_l = (key[KEY_LSHIFT] || key[KEY_RSHIFT] || (game_esb && (mouse_b & mouse_second & 4))) ? 1 : 0;
         in->coin_l  = key[KEY_5] ? 1 : 0;
         in->coin_r  = key[KEY_6] ? 1 : 0;
         in->coin_aux = key[KEY_7] ? 1 : 0;
@@ -954,6 +960,7 @@ void plat_input_poll(plat_inputs *in)
        and goes in, so "insert coin" works straight away */
     if (menu_active) {
         in->fire_r = in->fire_l = in->thumb_r = in->thumb_l = 0;
+        if (menu_page) in->coin_l = in->coin_r = in->coin_aux = 0;   /* a button being assigned is not a coin */
         if (in->coin_l || in->coin_r || in->coin_aux) { menu_active = 0; menu_save(); }
     }
     /* autofire: chop a held trigger into pulses so the game sees repeated presses */
@@ -1067,7 +1074,7 @@ static float vfont_width(float sc, const char *s) { return (float)strlen(s) * 6.
 
 enum {
     MI_PRESET, MI_FULL, MI_SCREEN, MI_VSYNC, MI_FLUID, MI_PHOS, MI_GLOW, MI_WIDTH,
-    MI_BRIGHT, MI_AUTOF, MI_AFHZ, MI_SENS, MI_INVERT, MI_PLAY, MI_COUNT
+    MI_BRIGHT, MI_AUTOF, MI_AFHZ, MI_SENS, MI_INVERT, MI_CONTROLS, MI_PLAY, MI_COUNT
 };
 
 static int    menu_sel = MI_PRESET;
@@ -1077,6 +1084,9 @@ static double menu_rep_t;                    /* auto-repeat timer for left/right
 
 static void menu_save(void)
 {
+    set_config_int("mouse", "button_fire", mouse_fire);
+    set_config_int("mouse", "button_second", mouse_second);
+    for (int f = 0; f < JB_COUNT; f++) set_config_int("joystick", joy_button_key[f], joy_button[f] + 1);
     set_config_int("main", "vsync", swap_mode);
     set_config_int("main", "present_monitor", present_monitor);
     set_config_int("main", "fullscreen", start_fullscreen);
@@ -1182,6 +1192,117 @@ static void menu_adjust(int dir)
     menu_save();
 }
 
+/* ---- controller buttons page: pick an action, press the button on the pad ---- */
+enum { CI_MOUSE_FIRE = JB_COUNT, CI_MOUSE_SECOND, CI_BACK, CI_COUNT };
+static int      ctl_sel;
+static int      ctl_wait = -1;        /* action waiting for a button press */
+static uint32_t ctl_held;             /* buttons already down when the wait started */
+
+/* the buttons down on any controller the game listens to */
+static uint32_t pad_buttons(int *pads)
+{
+    uint32_t down = 0;
+    int n = 0;
+    poll_joystick();
+    for (int d = 0; d < num_joysticks; d++) {
+        if (!joystick_is_connected(d) || !joystick_has_stick(d) || joy_ignored(d)) continue;
+        n++;
+        for (int b = 0; b < joy[d].num_buttons && b < 32; b++)
+            if (joy[d].button[b].b) down |= 1u << b;
+    }
+    if (pads) *pads = n;
+    return down;
+}
+
+static void controls_update(int up, int dn, int lf, int rt, int en, int es)
+{
+    if (ctl_wait == CI_MOUSE_FIRE || ctl_wait == CI_MOUSE_SECOND) {
+        int hit;
+        ctl_held &= (uint32_t)mouse_b;
+        hit = mouse_b & 7 & ~(int)ctl_held;
+        if (hit) {
+            *(ctl_wait == CI_MOUSE_FIRE ? &mouse_fire : &mouse_second) = hit & -hit;
+            ctl_wait = -1;
+            menu_save();
+        } else if (es || en) ctl_wait = -1;
+        return;
+    }
+    if (ctl_wait >= 0) {
+        uint32_t down = pad_buttons(NULL), hit;
+        ctl_held &= down;                              /* released: may be pressed again */
+        hit = down & ~ctl_held;
+        if (hit) {
+            int b = 0;
+            while (!(hit & (1u << b))) b++;
+            joy_button[ctl_wait] = b;
+            ctl_wait = -1;
+            menu_save();
+        } else if (es || en) ctl_wait = -1;
+        return;
+    }
+    if (es) { menu_page = 0; return; }
+    if (up) ctl_sel = (ctl_sel + CI_COUNT - 1) % CI_COUNT;
+    if (dn) ctl_sel = (ctl_sel + 1) % CI_COUNT;
+    if (ctl_sel == CI_BACK) { if (en) menu_page = 0; return; }
+    if (ctl_sel == CI_MOUSE_FIRE || ctl_sel == CI_MOUSE_SECOND) {
+        static const int set[5] = { 0, 1, 2, 4, 6 };   /* NONE, LEFT, RIGHT, MIDDLE, RIGHT+MIDDLE */
+        int *v = ctl_sel == CI_MOUSE_FIRE ? &mouse_fire : &mouse_second, k = 0;
+        while (k < 4 && set[k] != *v) k++;
+        if (lf || rt) { *v = set[(k + (rt ? 1 : 4)) % 5]; menu_save(); }
+        if (en) { ctl_wait = ctl_sel; ctl_held = (uint32_t)mouse_b; }
+        return;
+    }
+    if (lf || rt) {                                    /* by hand: NONE, 1..32 */
+        joy_button[ctl_sel] = (joy_button[ctl_sel] + 1 + (rt ? 1 : 32)) % 33 - 1;
+        menu_save();
+    }
+    if (en) { ctl_wait = ctl_sel; ctl_held = pad_buttons(NULL); }
+}
+
+static void controls_emit(void)
+{
+    const char *labels[CI_COUNT] = {
+        "FIRE RIGHT", "FIRE LEFT",
+        game_esb ? "TOW CABLE RIGHT" : "THUMB RIGHT", game_esb ? "TOW CABLE LEFT" : "THUMB LEFT",
+        "INSERT COIN",
+        "MOUSE FIRE", game_esb ? "MOUSE TOW CABLE" : "MOUSE FIRE LEFT", "BACK"
+    };
+    const rgb_t C_TITLE = MAKE_RGB(255, 40, 40);
+    const rgb_t C_LABEL = MAKE_RGB(40, 255, 60);
+    const rgb_t C_VALUE = MAKE_RGB(60, 220, 255);
+    const rgb_t C_SEL   = MAKE_RGB(255, 230, 50);
+    const rgb_t C_DIM   = MAKE_RGB(170, 40, 40);
+    const float sc = 3.4f;
+    const char *help = ctl_wait >= 0 ? (ctl_wait >= JB_COUNT ? "PRESS A MOUSE BUTTON   ESC: CANCEL"
+                                     : "PRESS A CONTROLLER BUTTON   ESC: CANCEL")
+                                     : "ENTER: ASSIGN   ARROWS: CHANGE   ESC: BACK";
+    float y = 120.0f;
+    char val[48];
+    int pads;
+
+    pad_buttons(&pads);
+    vfont_text(-vfont_width(6.0f, "CONTROLS") * 0.5f, 232.0f, 6.0f, C_TITLE, "CONTROLS");
+    {
+        const char *t = pads ? "CONTROLLER READY" : "NO CONTROLLER DETECTED";
+        vfont_text(-vfont_width(2.8f, t) * 0.5f, 202.0f, 2.8f, pads ? C_LABEL : C_DIM, t);
+    }
+    for (int i = 0; i < CI_COUNT; i++, y -= 40.0f) {
+        rgb_t lc = i == ctl_sel ? C_SEL : C_LABEL;
+        if (i == CI_BACK) { vfont_text(-vfont_width(sc, labels[i]) * 0.5f, y - 10.0f, sc, lc, labels[i]); continue; }
+        vfont_text(-290.0f, y, sc, lc, labels[i]);
+        if (i == ctl_wait) snprintf(val, sizeof val, "PRESS...");
+        else if (i >= JB_COUNT) {
+            int v = i == CI_MOUSE_FIRE ? mouse_fire : mouse_second;
+            snprintf(val, sizeof val, "%s", v == 1 ? "LEFT" : v == 2 ? "RIGHT" : v == 4 ? "MIDDLE"
+                                            : v == 6 ? "RIGHT AND MIDDLE" : "NONE");
+        }
+        else if (joy_button[i] < 0) snprintf(val, sizeof val, "NONE");
+        else snprintf(val, sizeof val, "BUTTON %d", joy_button[i] + 1);
+        vfont_text(100.0f, y, sc, i == ctl_sel ? C_SEL : C_VALUE, val);
+    }
+    vfont_text(-vfont_width(2.2f, help) * 0.5f, -285.0f, 2.2f, C_DIM, help);
+}
+
 static void menu_update(void)
 {
     double now = plat_now_ms();
@@ -1198,10 +1319,11 @@ static void menu_update(void)
     memcpy(menu_prev, (const void *)key, sizeof menu_prev);
 
     if (!menu_active) {
-        if (f1) { menu_active = 1; menu_sel = MI_PRESET; }
+        if (f1) { menu_active = 1; menu_sel = MI_PRESET; menu_page = 0; ctl_wait = -1; }
         return;
     }
-    if (f1 || es) { menu_active = 0; menu_esc = es; menu_save(); return; }
+    if (f1 || (es && !menu_page)) { menu_active = 0; menu_esc = es; menu_page = 0; ctl_wait = -1; menu_save(); return; }
+    if (menu_page) { controls_update(up, dn, lf, rt, en, es); return; }
 
     if (up) menu_sel = (menu_sel + MI_COUNT - 1) % MI_COUNT;
     if (dn) menu_sel = (menu_sel + 1) % MI_COUNT;
@@ -1215,6 +1337,7 @@ static void menu_update(void)
     }
     if (en) {
         if (menu_sel == MI_PLAY) { menu_active = 0; menu_save(); }
+        else if (menu_sel == MI_CONTROLS) { menu_page = 1; ctl_sel = 0; }
         else menu_adjust(1);
     }
 }
@@ -1224,18 +1347,20 @@ static void menu_emit(void)
     static const char *labels[MI_COUNT] = {
         "PRESET", "FULLSCREEN", "SCREEN", "VSYNC", "SMOOTHNESS", "PHOSPHOR",
         "GLOW", "LINE WIDTH", "BRIGHTNESS", "AUTOFIRE", "FIRE RATE",
-        "MOUSE", "INVERT PITCH", "PLAY"
+        "MOUSE", "INVERT PITCH", "CONTROLS", "PLAY"
     };
     const rgb_t C_TITLE = MAKE_RGB(255, 40, 40);
     const rgb_t C_LABEL = MAKE_RGB(40, 255, 60);
     const rgb_t C_VALUE = MAKE_RGB(60, 220, 255);
     const rgb_t C_SEL   = MAKE_RGB(255, 230, 50);
     const rgb_t C_DIM   = MAKE_RGB(170, 40, 40);
-    const float sc = 3.4f, step = 28.0f;
+    const float sc = 3.4f, step = 26.0f;
     const float lx = -290.0f, vx = 60.0f;
     float y;
     char val[48];
     int i;
+
+    if (menu_page) { controls_emit(); return; }
 
     /* title, centred */
     {
@@ -1278,6 +1403,7 @@ static void menu_emit(void)
         case MI_AFHZ:   snprintf(val, sizeof val, "%d/S", (int)autofire_hz); break;
         case MI_SENS:   snprintf(val, sizeof val, "%.2f", mouse_sens); break;
         case MI_INVERT: snprintf(val, sizeof val, "%s", invert_pitch ? "ON" : "OFF"); break;
+        case MI_CONTROLS: snprintf(val, sizeof val, "ENTER"); break;
         default: val[0] = '\0'; break;
         }
         if (i == menu_sel) {
@@ -1487,7 +1613,11 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
         if (!turbo) pump_messages();
         if (g_quit) break;
         now = plat_now_ms();
-        sw_app_run(now);
+        if (menu_active && !turbo && !hidden_mode) {
+            plat_inputs in;          /* paused: the machine stands still, a coin still closes the menu */
+            plat_input_poll(&in);
+        } else
+            sw_app_run(now);
         sw_app_get_stats(&st);
 
         while (shots_done < n_shots && (shots[shots_done].by_picture ? st.pictures : st.passes) >= shots[shots_done].pass) {
