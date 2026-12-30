@@ -255,18 +255,25 @@ static const char *const fs_blur =
 "uniform sampler2D uTex;\n"
 "uniform vec2  uStep;\n"
 "uniform float uGain;\n"
+"uniform float uLift;\n"   // 1 on the final add: make red and blue halos visible
 "out vec4 frag;\n"
 "void main() {\n"
 "    float w[5] = float[](0.227027, 0.194595, 0.121622, 0.054054, 0.016216);\n"
 "    vec3 c = texture(uTex, vUV).rgb * w[0];\n"
 "    for (int i = 1; i < 5; i++)\n"
 "        c += (texture(uTex, vUV + uStep*float(i)).rgb + texture(uTex, vUV - uStep*float(i)).rgb) * w[i];\n"
+"    float m = max(c.r, max(c.g, c.b));\n"
+// The eye sees red and blue far less than green: the darker the hue, the more its halo is raised.
+"    if (uLift > 0.5 && m > 0.001) {\n"
+"        float w = 1.0 - dot(c / m, vec3(0.2126, 0.7152, 0.0722));\n"
+"        c *= pow(m, -0.2 * w) * (1.0 + 0.7 * w);\n"
+"    }\n"
 "    frag = vec4(c * uGain, 1.0);\n"
 "}\n";
 
 static float  cfg_glow = 0.0f;
 static GLuint prog_blur, vao_full, glow_tex[3], glow_fbo[3];   // 0 = half size (mipmapped), 1 and 2 = blur size
-static GLint  blur_ustep = -1, blur_ugain = -1;
+static GLint  blur_ustep = -1, blur_ugain = -1, blur_ulift = -1;
 static int    glow_w, glow_h, blur_w, blur_h;
 
 static void glow_release(void)
@@ -356,7 +363,9 @@ static void glow_draw(void)
 	glViewport(vp[0], vp[1], vp[2], vp[3]);
 	glEnable(GL_BLEND);
 	glBlendFunc(GL_ONE, GL_ONE);
+	glUniform1f(blur_ulift, 1.0f);
 	glow_pass(glow_tex[1], 0.0f, 0.0f, cfg_glow * 0.4f);
+	glUniform1f(blur_ulift, 0.0f);
 	glBindTexture(GL_TEXTURE_2D, 0);
 }
 
@@ -552,6 +561,7 @@ int beam_init(void)
 	{
 		blur_ustep = glGetUniformLocation(prog_blur, "uStep");
 		blur_ugain = glGetUniformLocation(prog_blur, "uGain");
+		blur_ulift = glGetUniformLocation(prog_blur, "uLift");
 		glGenVertexArrays(1, &vao_full);
 	}
 
