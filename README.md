@@ -62,6 +62,27 @@ Windows SmartScreen or an antivirus may ask you to confirm the first launch.
 | **Fullscreen** | Both games and the selection page start in borderless fullscreen (**Alt+Enter** toggles). |
 | **Clean audio** | XAudio2 stream fixed (no crackle). |
 
+## Display options (F1)
+
+Open the menu with **F1** (the game pauses). The display settings are **shared by both games**.
+
+| Line | What it does | Values |
+|---|---|---|
+| **PRESET** | `ARCADE` gives the look of the cabinet, `MODERN PC` the recommended PC settings. Changing anything else shows `CUSTOM`. | ARCADE · MODERN PC |
+| **FULLSCREEN** | Borderless fullscreen (also **Alt+Enter**). | ON · OFF |
+| **SCREEN** | Wider field of view, or the original picture. | 16:9 · 4:3 |
+| **VSYNC** | Syncs with the monitor, to avoid tearing. | ON · OFF |
+| **SMOOTHNESS** | Redraws at your monitor's refresh rate; game speed is unchanged. | ORIGINAL · DISPLAY 120HZ+ |
+| **PHOSPHOR** | Trail left by moving objects. Higher is longer; 6–12 ms is a good start. | 0 ms (off) and up |
+| **GLOW** | Soft halo around the beams. | OFF to 10 |
+| **HOT SPOTS** | Line ends and corners burn brighter, as on a vector monitor. | OFF to 10 |
+| **CURVE** | Curved face of the tube. Menus stay flat. | OFF to 10 |
+| **REFLECTION** | Light reflected by the glass, in the corners. | OFF to 10 |
+| **LINE WIDTH** | Thickness of the beams. | number |
+| **BRIGHTNESS** | Intensity of the beams. | number |
+
+**HOT SPOTS**, **CURVE** and **REFLECTION** are off by default: try 5 to start.
+
 ## Installing your ROMs
 
 Use your own, legally obtained **MAME** ROM sets, as zip files. Chips are
