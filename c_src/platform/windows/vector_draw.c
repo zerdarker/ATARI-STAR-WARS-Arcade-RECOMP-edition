@@ -12,6 +12,7 @@
 
 #include <stdlib.h>
 #include <stdint.h>
+#include <string.h>
 #include <stddef.h>   // offsetof
 #include "vector_draw.h"
 #include "sys_gl.h"
@@ -239,6 +240,126 @@ static const char *const fs_shot =
 "    frag = vec4(vColor.rgb * uOverdrive * profile, profile * z);\n"
 "}\n";
 
+// Glow: the drawn frame is shrunk to 180 lines at most, blurred, and added back over itself.
+static const char *const vs_full =
+"#version 330 core\n"
+"out vec2 vUV;\n"
+"void main() {\n"
+"    vUV = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);\n"
+"    gl_Position = vec4(vUV * 2.0 - 1.0, 0.0, 1.0);\n"
+"}\n";
+
+static const char *const fs_blur =
+"#version 330 core\n"
+"in vec2 vUV;\n"
+"uniform sampler2D uTex;\n"
+"uniform vec2  uStep;\n"
+"uniform float uGain;\n"
+"out vec4 frag;\n"
+"void main() {\n"
+"    float w[5] = float[](0.227027, 0.194595, 0.121622, 0.054054, 0.016216);\n"
+"    vec3 c = texture(uTex, vUV).rgb * w[0];\n"
+"    for (int i = 1; i < 5; i++)\n"
+"        c += (texture(uTex, vUV + uStep*float(i)).rgb + texture(uTex, vUV - uStep*float(i)).rgb) * w[i];\n"
+"    frag = vec4(c * uGain, 1.0);\n"
+"}\n";
+
+static float  cfg_glow = 0.0f;
+static GLuint prog_blur, vao_full, glow_tex[3], glow_fbo[3];   // 0 = half size (mipmapped), 1 and 2 = blur size
+static GLint  blur_ustep = -1, blur_ugain = -1;
+static int    glow_w, glow_h, blur_w, blur_h;
+
+static void glow_release(void)
+{
+	if (glow_fbo[0]) glDeleteFramebuffers(3, glow_fbo);
+	if (glow_tex[0]) glDeleteTextures(3, glow_tex);
+	memset(glow_fbo, 0, sizeof glow_fbo);
+	memset(glow_tex, 0, sizeof glow_tex);
+	if (vao_full) { glDeleteVertexArrays(1, &vao_full); vao_full = 0; }
+	if (prog_blur) { glDeleteProgram(prog_blur); prog_blur = 0; }
+	glow_w = glow_h = 0;
+}
+
+static int glow_resize(int w, int h)
+{
+	int i;
+	if (w == glow_w && h == glow_h) return 1;
+	if (!glow_tex[0]) { glGenTextures(3, glow_tex); glGenFramebuffers(3, glow_fbo); }
+	// The blur samples one texel apart: a bigger buffer would leave gaps (a visible grid).
+	blur_h = h / 4 < 180 ? h / 4 : 180;
+	blur_w = w * blur_h / h;
+	for (i = 0; i < 3; i++)
+	{
+		glBindTexture(GL_TEXTURE_2D, glow_tex[i]);
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, i ? blur_w : w / 2, i ? blur_h : h / 2, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, i ? GL_LINEAR : GL_LINEAR_MIPMAP_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+		glBindFramebuffer(GL_FRAMEBUFFER, glow_fbo[i]);
+		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, glow_tex[i], 0);
+		if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) return 0;
+	}
+	glow_w = w; glow_h = h;
+	return 1;
+}
+
+static void glow_pass(GLuint tex, float sx, float sy, float gain)
+{
+	glBindTexture(GL_TEXTURE_2D, tex);
+	glUniform2f(blur_ustep, sx, sy);
+	glUniform1f(blur_ugain, gain);
+	glDrawArrays(GL_TRIANGLES, 0, 3);
+}
+
+static void glow_draw(void)
+{
+	GLint vp[4], target = 0;
+	int i;
+
+	glGetIntegerv(GL_VIEWPORT, vp);
+	glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &target);
+	if (vp[2] < 4 || vp[3] < 4) return;
+	glActiveTexture(GL_TEXTURE0);
+	if (!glow_resize(vp[2], vp[3]))
+	{
+		LOG_ERROR("vector_draw glow framebuffer failed; glow turned off");
+		cfg_glow = 0.0f;
+		glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)target);
+		return;
+	}
+
+	glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)target);
+	glBindFramebuffer(GL_DRAW_FRAMEBUFFER, glow_fbo[0]);
+	glBlitFramebuffer(vp[0], vp[1], vp[0] + vp[2], vp[1] + vp[3], 0, 0, vp[2] / 2, vp[3] / 2,
+		GL_COLOR_BUFFER_BIT, GL_LINEAR);
+	// Mipmaps average every pixel on the way down, so thin beams are not skipped.
+	glBindTexture(GL_TEXTURE_2D, glow_tex[0]);
+	glGenerateMipmap(GL_TEXTURE_2D);
+
+	glDisable(GL_BLEND);
+	glUseProgram(prog_blur);
+	glBindVertexArray(vao_full);
+	glViewport(0, 0, blur_w, blur_h);
+	glBindFramebuffer(GL_FRAMEBUFFER, glow_fbo[1]);
+	glow_pass(glow_tex[0], 0.0f, 0.0f, 1.0f);
+	for (i = 0; i < 2; i++)
+	{
+		float spread = (float)(i + 1) * (float)blur_h / 270.0f;   // same halo size at any resolution
+		glBindFramebuffer(GL_FRAMEBUFFER, glow_fbo[2]);
+		glow_pass(glow_tex[1], spread / (float)blur_w, 0.0f, 1.0f);
+		glBindFramebuffer(GL_FRAMEBUFFER, glow_fbo[1]);
+		glow_pass(glow_tex[2], 0.0f, spread / (float)blur_h, 1.0f);
+	}
+
+	glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)target);
+	glViewport(vp[0], vp[1], vp[2], vp[3]);
+	glEnable(GL_BLEND);
+	glBlendFunc(GL_ONE, GL_ONE);
+	glow_pass(glow_tex[1], 0.0f, 0.0f, cfg_glow * 0.4f);
+	glBindTexture(GL_TEXTURE_2D, 0);
+}
+
 // ----------------------------- helpers --------------------------------------
 
 static int clip255(int v)
@@ -307,6 +428,7 @@ static void release_gl(void)
 	if (prog_line) { glDeleteProgram(prog_line); prog_line = 0; }
 	if (prog_join) { glDeleteProgram(prog_join); prog_join = 0; }
 	if (prog_shot) { glDeleteProgram(prog_shot); prog_shot = 0; }
+	glow_release();
 	line_uproj = line_uaa = -1;
 	join_uproj = join_uaa = join_ustrength = join_upremult = -1;
 	shot_uproj = -1;
@@ -424,6 +546,15 @@ int beam_init(void)
 	glEnableVertexAttribArray(1); glVertexAttribDivisor(1, 1);
 	glEnableVertexAttribArray(2); glVertexAttribDivisor(2, 1);
 
+	// Glow is optional: without it the game still draws.
+	prog_blur = link_prog(vs_full, fs_blur, "beam_glow");
+	if (prog_blur)
+	{
+		blur_ustep = glGetUniformLocation(prog_blur, "uStep");
+		blur_ugain = glGetUniformLocation(prog_blur, "uGain");
+		glGenVertexArrays(1, &vao_full);
+	}
+
 	glBindVertexArray(0);
 	glBindBuffer(GL_ARRAY_BUFFER, 0);
 
@@ -455,6 +586,7 @@ void beam_shutdown(void)
 
 void beam_set_color_mode(int additive) { g_additive = additive ? 1 : 0; }
 void beam_set_linewidth(float w) { cfg_linewidth = w; }
+void beam_set_glow(float amount) { cfg_glow = amount; }
 void beam_set_gain(int gain) { cfg_gain = gain; }
 void beam_set_smoothing(float feather) { cfg_smoothing = feather; }
 void beam_set_corner_strength(float s) { cfg_corner = s; }
@@ -662,6 +794,8 @@ void beam_draw_all(const float *proj16)
 		glBindVertexArray(vao_shot);
 		glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, g_nshots);
 	}
+
+	if (cfg_glow > 0.0f && prog_blur && g_additive) glow_draw();
 
 	glBindVertexArray(0);
 	glBindBuffer(GL_ARRAY_BUFFER, 0);

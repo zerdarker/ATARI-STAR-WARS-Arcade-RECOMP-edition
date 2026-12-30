@@ -391,6 +391,7 @@ static int    start_fullscreen;         /* [main] fullscreen: borderless fullscr
 static unsigned long n_swaps, n_frames_in;
 static int    last_nsegs;
 static double gamma_gain = 1.0;         /* [vector] brightness: multiplies every vector's brightness */
+static int    glow_level;               /* [vector] glow: halo around the beams, 0 = off */
 
 /* in-game vector options menu (defined after the input section) */
 static int  menu_active;
@@ -441,6 +442,7 @@ static void present_now(void)
         menu_emit();            /* menu seul sur fond noir, style menu de service */
     } else
         ph_replay();
+    beam_set_glow(menu_active ? 0.0f : (float)glow_level);
     beam_draw_all(beam_proj);
     glSwap();
     present_pending = 0;
@@ -670,6 +672,10 @@ static int plat_init(void)
     set_config_float("vector", "phosphor_ms", (float)ph_tau);
     gamma_gain = (double)get_config_float("vector", "brightness", 1.6f);
     set_config_float("vector", "brightness", (float)gamma_gain);
+    glow_level = get_config_int("vector", "glow", 4);
+    if (glow_level < 0) glow_level = 0;
+    if (glow_level > 10) glow_level = 10;
+    set_config_int("vector", "glow", glow_level);
 
     mouse_sens = get_config_float("input", "mouse_sensitivity", 0.25f);
     set_config_float("input", "mouse_sensitivity", mouse_sens);
@@ -839,6 +845,7 @@ static int save_shot(const char *path)
         glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT);
         ph_replay();
+        beam_set_glow((float)glow_level);
         beam_draw_all(beam_proj);
         glFinish();
         glPixelStorei(GL_PACK_ALIGNMENT, 1);
@@ -1059,7 +1066,7 @@ static float vfont_width(float sc, const char *s) { return (float)strlen(s) * 6.
 /* ---- the menu itself ---- */
 
 enum {
-    MI_PRESET, MI_FULL, MI_SCREEN, MI_VSYNC, MI_FLUID, MI_PHOS, MI_WIDTH,
+    MI_PRESET, MI_FULL, MI_SCREEN, MI_VSYNC, MI_FLUID, MI_PHOS, MI_GLOW, MI_WIDTH,
     MI_BRIGHT, MI_AUTOF, MI_AFHZ, MI_SENS, MI_INVERT, MI_PLAY, MI_COUNT
 };
 
@@ -1077,6 +1084,7 @@ static void menu_save(void)
     set_config_float("vector", "phosphor_ms", (float)ph_tau);
     set_config_float("vector", "linewidth", beam_px);
     set_config_float("vector", "brightness", (float)gamma_gain);
+    set_config_int("vector", "glow", glow_level);
     set_config_int("input", "autofire", autofire_enabled);
     set_config_float("input", "autofire_hz", autofire_hz);
     set_config_float("input", "mouse_sensitivity", mouse_sens);
@@ -1093,6 +1101,7 @@ static void menu_apply_preset(int which)
         ph_tau = 0.0;
         beam_px = 2.0f;  update_beam_width();
         gamma_gain = 1.6;
+        glow_level = 0;
         autofire_enabled = 0;
     } else if (which == 1) {        /* pc moderne: 120Hz+, lueur douce, tir auto */
         set_wide(1);
@@ -1101,6 +1110,7 @@ static void menu_apply_preset(int which)
         ph_tau = 12.0;
         beam_px = 2.0f;  update_beam_width();
         gamma_gain = 1.8;
+        glow_level = 4;
         autofire_enabled = 1;
         autofire_hz = 10.0f;
     }
@@ -1132,6 +1142,11 @@ static void menu_adjust(int dir)
         ph_tau += dir * 2.0;
         if (ph_tau < 0.0) ph_tau = 0.0;
         if (ph_tau > 60.0) ph_tau = 60.0;
+        break;
+    case MI_GLOW:
+        glow_level += dir;
+        if (glow_level < 0) glow_level = 0;
+        if (glow_level > 10) glow_level = 10;
         break;
     case MI_WIDTH:
         beam_px += dir * 0.2f;
@@ -1193,7 +1208,7 @@ static void menu_update(void)
 
     if (lf || rt) { menu_adjust(rt ? 1 : -1); menu_rep_t = now + 350.0; }
     else if ((lf_h || rt_h) && now >= menu_rep_t &&
-             (menu_sel == MI_PHOS || menu_sel == MI_WIDTH || menu_sel == MI_BRIGHT ||
+             (menu_sel == MI_PHOS || menu_sel == MI_GLOW || menu_sel == MI_WIDTH || menu_sel == MI_BRIGHT ||
               menu_sel == MI_AFHZ || menu_sel == MI_SENS)) {
         menu_adjust(rt_h ? 1 : -1);
         menu_rep_t = now + 60.0;
@@ -1208,7 +1223,7 @@ static void menu_emit(void)
 {
     static const char *labels[MI_COUNT] = {
         "PRESET", "FULLSCREEN", "SCREEN", "VSYNC", "SMOOTHNESS", "PHOSPHOR",
-        "LINE WIDTH", "BRIGHTNESS", "AUTOFIRE", "FIRE RATE",
+        "GLOW", "LINE WIDTH", "BRIGHTNESS", "AUTOFIRE", "FIRE RATE",
         "MOUSE", "INVERT PITCH", "PLAY"
     };
     const rgb_t C_TITLE = MAKE_RGB(255, 40, 40);
@@ -1256,6 +1271,7 @@ static void menu_emit(void)
         case MI_VSYNC:  snprintf(val, sizeof val, "%s", swap_mode ? "ON" : "OFF"); break;
         case MI_FLUID:  snprintf(val, sizeof val, "%s", present_monitor ? "DISPLAY 120HZ+" : "ORIGINAL"); break;
         case MI_PHOS:   snprintf(val, sizeof val, "%d MS", (int)ph_tau); break;
+        case MI_GLOW:   if (glow_level) snprintf(val, sizeof val, "%d", glow_level); else snprintf(val, sizeof val, "OFF"); break;
         case MI_WIDTH:  snprintf(val, sizeof val, "%.1f", beam_px); break;
         case MI_BRIGHT: snprintf(val, sizeof val, "%.1f", gamma_gain); break;
         case MI_AUTOF:  snprintf(val, sizeof val, "%s", autofire_enabled ? "ON" : "OFF"); break;
