@@ -15,6 +15,11 @@ vector game-selection page.
 > them yourself in the `roms` folder of each game (see
 > [Installing your ROMs](#installing-your-roms)).
 
+## What's new
+
+- **v1.11** — bloom (glow) fix: the halo was barely visible on red and blue beams. Your ship, your lasers and the red enemy fire now glow like the rest.
+- **v1.10** — bloom (glow) added to both games, **GLOW** line in the options menu (F1).
+
 ## Download
 
 A ready-to-play package — **one program, `AtariStarWarsArcadeRE.exe`**, with an empty
