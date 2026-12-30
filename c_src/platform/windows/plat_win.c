@@ -399,6 +399,7 @@ static int  menu_active;
 static int  menu_page;                       /* 0 = options, 1 = controller buttons */
 static void menu_emit(void);
 static void menu_update(void);
+static void menu_pointer(void);
 static int  menu_esc;                        /* Esc closed the menu: it must be let go before it quits */
 static void menu_save(void);
 
@@ -496,6 +497,7 @@ static void present_now(void)
     if (menu_active) {
         beam_clear();
         menu_emit();            /* menu seul sur fond noir, style menu de service */
+        menu_pointer();
     } else
         ph_replay();
     beam_set_glow(menu_active ? 0.0f : (float)glow_level);
@@ -743,9 +745,6 @@ static int plat_init(void)
     glow_level = get_config_int("vector", "glow", 4);
     if (glow_level < 0) glow_level = 0;
     if (glow_level > 10) glow_level = 10;
-    set_config_int("vector", "hotspots", hot_level);
-    set_config_int("vector", "curve", curve_level);
-    set_config_int("vector", "reflection", refl_level);
     set_config_int("vector", "glow", glow_level);
 
     mouse_sens = get_config_float("input", "mouse_sensitivity", 0.25f);
@@ -1164,6 +1163,9 @@ static void menu_save(void)
     set_config_float("vector", "phosphor_ms", (float)ph_tau);
     set_config_float("vector", "linewidth", beam_px);
     set_config_float("vector", "brightness", (float)gamma_gain);
+    set_config_int("vector", "hotspots", hot_level);
+    set_config_int("vector", "curve", curve_level);
+    set_config_int("vector", "reflection", refl_level);
     set_config_int("vector", "glow", glow_level);
     set_config_int("input", "autofire", autofire_enabled);
     set_config_float("input", "autofire_hz", autofire_hz);
@@ -1387,6 +1389,118 @@ static void controls_emit(void)
     vfont_text(-vfont_width(2.2f, help) * 0.5f, -285.0f, 2.2f, C_DIM, help);
 }
 
+/* ---- menu by mouse (pointer) or by pad / yoke: whichever was used last ---- */
+static int   ptr_on = 1;                /* the pointer shows until a pad or key takes over */
+static POINT ptr_last;
+static float ptr_x, ptr_y;              /* in the menu's own units */
+static int   ptr_mb;                    /* mouse buttons on the previous call */
+static unsigned pad_prev_b = ~0u, pad_prev_d = 15u;
+static double pad_rep_t;
+static LONG  ptr_wheel;
+
+static void menu_pointer(void)
+{
+    static const float a[5][2] = { {4,3}, {15,5}, {10,7}, {9,13}, {4,3} };   /* one arrow, tip inward */
+    int i, q;
+    if (!ptr_on) return;
+    for (q = 0; q < 4; q++) {
+        float sx = (q & 1) ? -1.0f : 1.0f, sy = (q & 2) ? -1.0f : 1.0f;
+        for (i = 0; i < 4; i++)
+            beam_add_line(ptr_x + sx * a[i][0], ptr_y + sy * a[i][1], ptr_x + sx * a[i+1][0], ptr_y + sy * a[i+1][1],
+                          0xFF, MAKE_RGB(0, 255, 255));
+    }
+}
+
+/* window pixels -> menu units; returns 1 when the mouse has moved */
+static int pointer_read(void)
+{
+    POINT p, c;
+    RECT rc;
+    GLint vp[4];
+    int moved;
+    if (!GetCursorPos(&p)) return 0;
+    c = p;
+    ScreenToClient(hWnd, &c);
+    GetClientRect(hWnd, &rc);
+    glGetIntegerv(GL_VIEWPORT, vp);
+    if (vp[2] < 1 || vp[3] < 1) return 0;
+    ptr_x = ((float)(c.x - vp[0]) / vp[2] * 2.0f - 1.0f) * PIC_HW;
+    ptr_y = ((float)(rc.bottom - c.y - vp[1]) / vp[3] * 2.0f - 1.0f) * PIC_HH;
+    moved = abs(p.x - ptr_last.x) + abs(p.y - ptr_last.y) > 2;
+    if (moved) ptr_last = p;
+    return moved;
+}
+
+/* the menu row under the pointer, or -1 */
+static int pointer_row(void)
+{
+    int i, n = menu_page ? CI_COUNT : MI_COUNT, last = n - 1;
+    float top = menu_page ? 120.0f : 135.0f, step = menu_page ? 40.0f : 22.0f;
+    if (ptr_x < -320.0f || ptr_x > 320.0f) return -1;
+    for (i = 0; i < n; i++) {
+        float y = top - step * i - (i == last ? 10.0f : 0.0f);
+        if (ptr_y >= y - 2.0f && ptr_y < y - 2.0f + (i == last ? 30.0f : step)) return i;
+    }
+    return -1;
+}
+
+/* pad and pointer turned into the same moves as the keyboard */
+static void menu_devices(int *up, int *dn, int *lf, int *rt, int *en, int *es)
+{
+    double now = plat_now_ms();
+    unsigned b = 0, d = 0, hit, dhit;
+    int i, mb = mouse_b & 3, click = mb & ~ptr_mb, row, moved;
+
+    ptr_mb = mb;
+    if (!window_active) click = 0;
+    moved = pointer_read();
+    if (moved || click) ptr_on = 1;
+
+    if (ctl_wait < 0) {
+        b = pad_buttons(NULL);
+        for (i = 0; i < num_joysticks; i++) {
+            if (!joystick_is_connected(i) || !joystick_has_stick(i) || joy_ignored(i)) continue;
+            if (joy[i].stick[0].axis[1].pos < -60) d |= 1;
+            if (joy[i].stick[0].axis[1].pos >  60) d |= 2;
+            if (joy[i].stick[0].axis[0].pos < -60) d |= 4;
+            if (joy[i].stick[0].axis[0].pos >  60) d |= 8;
+        }
+    } else {                                  /* a button is being assigned: it must not also act */
+        pad_prev_b = ~0u; pad_prev_d = 15u;
+        return;
+    }
+    hit = b & ~pad_prev_b;
+    dhit = d & ~pad_prev_d;
+    if (dhit) pad_rep_t = now + 350.0;
+    else if (d && now >= pad_rep_t && !(pad_prev_d == 15u)) { dhit = d; pad_rep_t = now + 120.0; }
+    pad_prev_b = b; pad_prev_d = d;
+    if (dhit & 1) *up = 1;
+    if (dhit & 2) *dn = 1;
+    if (dhit & 4) *lf = 1;
+    if (dhit & 8) *rt = 1;
+    if (joy_button[JB_FIRE_R] >= 0 && (hit & (1u << joy_button[JB_FIRE_R]))) *en = 1;
+    if (joy_button[JB_FIRE_L] >= 0 && (hit & (1u << joy_button[JB_FIRE_L]))) *es = 1;
+    if (hit || dhit || *up || *dn || *lf || *rt || *en) { if (!click) { ptr_on = 0; GetCursorPos(&ptr_last); } }
+
+    {   /* the wheel steps from line to line, one notch each */
+        int notch = (int)((GetMouseWheel() - ptr_wheel) / 120);
+        if (notch) {
+            ptr_wheel += notch * 120;
+            ptr_on = 1;
+            if (notch > 0) *up = 1; else *dn = 1;
+        }
+    }
+    if (!ptr_on) return;
+    row = pointer_row();
+    if (row >= 0 && (moved || click)) { if (menu_page) ctl_sel = row; else menu_sel = row; }
+    if (!click) return;
+    if (row < 0) row = menu_page ? ctl_sel : menu_sel;     /* beside the list: act on the lit line */
+    if (menu_page) *en = 1;
+    else if (row == MI_PLAY || row == MI_CONTROLS) *en = 1;
+    else if ((click & 2) || (ptr_x > 20.0f && ptr_x < 55.0f)) *lf = 1;     /* right click, or on the "<" */
+    else *rt = 1;
+}
+
 static void menu_update(void)
 {
     double now = plat_now_ms();
@@ -1403,9 +1517,14 @@ static void menu_update(void)
     memcpy(menu_prev, (const void *)key, sizeof menu_prev);
 
     if (!menu_active) {
-        if (f1) { menu_active = 1; menu_sel = MI_PRESET; menu_page = 0; ctl_wait = -1; }
+        if (f1) {
+            menu_active = 1; menu_sel = MI_PRESET; menu_page = 0; ctl_wait = -1;
+            ptr_on = 1; ptr_mb = 3; pad_prev_b = ~0u; pad_prev_d = 15u; ptr_wheel = GetMouseWheel();
+        }
         return;
     }
+    if (up || dn || lf || rt || en) { ptr_on = 0; GetCursorPos(&ptr_last); }
+    menu_devices(&up, &dn, &lf, &rt, &en, &es);
     if (f1 || (es && !menu_page)) { menu_active = 0; menu_esc = es; menu_page = 0; ctl_wait = -1; menu_save(); return; }
     if (menu_page) { controls_update(up, dn, lf, rt, en, es); return; }
 
