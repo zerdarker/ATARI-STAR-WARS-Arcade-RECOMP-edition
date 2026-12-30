@@ -1151,11 +1151,9 @@ static int    menu_preset = -1;              /* -1 perso, 0 arcade 1983, 1 pc mo
 static uint8_t menu_prev[256];
 static double menu_rep_t;                    /* auto-repeat timer for left/right */
 
-static void menu_save(void)
+/* the display settings are one set for both games: written to each game's file */
+static void save_display(void)
 {
-    set_config_int("mouse", "button_fire", mouse_fire);
-    set_config_int("mouse", "button_second", mouse_second);
-    for (int f = 0; f < JB_COUNT; f++) set_config_int("joystick", joy_button_key[f], joy_button[f] + 1);
     set_config_int("main", "vsync", swap_mode);
     set_config_int("main", "present_monitor", present_monitor);
     set_config_int("main", "fullscreen", start_fullscreen);
@@ -1163,10 +1161,27 @@ static void menu_save(void)
     set_config_float("vector", "phosphor_ms", (float)ph_tau);
     set_config_float("vector", "linewidth", beam_px);
     set_config_float("vector", "brightness", (float)gamma_gain);
+    set_config_int("vector", "glow", glow_level);
     set_config_int("vector", "hotspots", hot_level);
     set_config_int("vector", "curve", curve_level);
     set_config_int("vector", "reflection", refl_level);
-    set_config_int("vector", "glow", glow_level);
+}
+
+static void menu_save(void)
+{
+    save_display();
+#ifdef TRILOGY
+    {
+        char other[MAX_PATH];
+        snprintf(other, sizeof other, "%s%s.ini", exe_dir, game_esb ? "starwars" : "esb");
+        set_config_file(other);
+        save_display();
+        set_config_file(path_ini);
+    }
+#endif
+    set_config_int("mouse", "button_fire", mouse_fire);
+    set_config_int("mouse", "button_second", mouse_second);
+    for (int f = 0; f < JB_COUNT; f++) set_config_int("joystick", joy_button_key[f], joy_button[f] + 1);
     set_config_int("input", "autofire", autofire_enabled);
     set_config_float("input", "autofire_hz", autofire_hz);
     set_config_float("input", "mouse_sensitivity", mouse_sens);
@@ -1460,10 +1475,13 @@ static void menu_devices(int *up, int *dn, int *lf, int *rt, int *en, int *es)
         b = pad_buttons(NULL);
         for (i = 0; i < num_joysticks; i++) {
             if (!joystick_is_connected(i) || !joystick_has_stick(i) || joy_ignored(i)) continue;
-            if (joy[i].stick[0].axis[1].pos < -60) d |= 1;
-            if (joy[i].stick[0].axis[1].pos >  60) d |= 2;
-            if (joy[i].stick[0].axis[0].pos < -60) d |= 4;
-            if (joy[i].stick[0].axis[0].pos >  60) d |= 8;
+            for (int k = 0; k < joy[i].num_sticks; k++) {     /* the stick, and the d-pad (hat) */
+                if (joy[i].stick[k].num_axis != 2) continue;
+                if (joy[i].stick[k].axis[1].pos < -60) d |= 1;
+                if (joy[i].stick[k].axis[1].pos >  60) d |= 2;
+                if (joy[i].stick[k].axis[0].pos < -60) d |= 4;
+                if (joy[i].stick[k].axis[0].pos >  60) d |= 8;
+            }
         }
     } else {                                  /* a button is being assigned: it must not also act */
         pad_prev_b = ~0u; pad_prev_d = 15u;

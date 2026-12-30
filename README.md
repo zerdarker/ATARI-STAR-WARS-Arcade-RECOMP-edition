@@ -17,6 +17,7 @@ vector game-selection page.
 
 ## What's new
 
+- **v1.15** — the display settings are now shared by both games (set them once). The d-pad now works in the options menu.
 - **v1.14** — the options menu (F1) now works with the **mouse** (pointer and wheel) and with a **pad or yoke**. Fixed: HOT SPOTS, CURVE and REFLECTION are now saved.
 - **v1.13** — vector monitor look, three new lines in the options menu (F1), all OFF by default: **HOT SPOTS** (brighter line ends and corners), **CURVE** (curved tube face), **REFLECTION** (glass reflection in the corners). The **PHOSPHOR** trail is now smoothed into streaks instead of a string of dots.
 - **v1.12** — new **CONTROLS** page (F1): assign gamepad, yoke and mouse buttons in the game, including the mouse button that fires the tow cable. **F1 now pauses the game**, F1 again resumes.
@@ -109,7 +110,7 @@ all four cables.
 
 Buttons of your gamepad, yoke and mouse are set in the game: **F1 → CONTROLS**, pick an action, press Enter, then the button.
 
-In the menu: mouse (point, wheel to change line, left click raises a value, right click lowers it), or pad / yoke (stick to move and adjust, fire to select, left fire to go back). The same settings are stored in the `.ini`:
+In the menu: mouse (point, wheel to change line, left click raises a value, right click lowers it), or pad / yoke (stick or d-pad to move and adjust, fire to select, left fire to go back). The same settings are stored in the `.ini`:
 
 In `starwars.ini` / `esb.ini`, section `[joystick]`:
 
