@@ -17,6 +17,7 @@ vector game-selection page.
 
 ## What's new
 
+- **v1.13** — vector monitor look, three new lines in the options menu (F1), all OFF by default: **HOT SPOTS** (brighter line ends and corners), **CURVE** (curved tube face), **REFLECTION** (glass reflection in the corners). The **PHOSPHOR** trail is now smoothed into streaks instead of a string of dots.
 - **v1.12** — new **CONTROLS** page (F1): assign gamepad, yoke and mouse buttons in the game, including the mouse button that fires the tow cable. **F1 now pauses the game**, F1 again resumes.
 - **v1.11** — bloom (glow) fix: the halo was barely visible on red and blue beams. Your ship, your lasers and the red enemy fire now glow like the rest.
 - **v1.10** — bloom (glow) added to both games, **GLOW** line in the options menu (F1).

@@ -392,6 +392,7 @@ static unsigned long n_swaps, n_frames_in;
 static int    last_nsegs;
 static double gamma_gain = 1.0;         /* [vector] brightness: multiplies every vector's brightness */
 static int    glow_level;               /* [vector] glow: halo around the beams, 0 = off */
+static int    hot_level, curve_level, refl_level;    /* [vector] hotspots / curve / reflection, 0 = off */
 
 /* in-game vector options menu (defined after the input section) */
 static int  menu_active;
@@ -400,6 +401,65 @@ static void menu_emit(void);
 static void menu_update(void);
 static int  menu_esc;                        /* Esc closed the menu: it must be let go before it quits */
 static void menu_save(void);
+
+/* one stored segment, dimmed by fac */
+static void ph_line(float x0, float y0, float x1, float y1, const ph_seg *s, double fac)
+{
+    double b = (double)s->intensity / 255.0 * fac * gamma_gain;
+    int r, gg, bl;
+    if (b > 1.0) b = 1.0;
+    r = (int)(RGB_RED(s->rgb) * b + 0.5);
+    gg = (int)(RGB_GREEN(s->rgb) * b + 0.5);
+    bl = (int)(RGB_BLUE(s->rgb) * b + 0.5);
+    if (r <= 0 && gg <= 0 && bl <= 0) return;
+    beam_add_line(x0, y0, x1, y1, 0xFF, MAKE_RGB(r, gg, bl));
+}
+
+/* The same stroke in the next picture: same colour, near the same place in the list
+   and on screen. shortcut: the list order stands in for object identity; a stroke
+   with no match just leaves no smear. */
+static const ph_seg *ph_match(const ph_frame *next, int k, const ph_seg *s)
+{
+    const ph_seg *best = NULL;
+    int dot = fabs(s->x1 - s->x0) < 1.5 && fabs(s->y1 - s->y0) < 1.5;
+    float near2 = dot ? 18.0f * 18.0f : 45.0f * 45.0f;   /* dots are crowded: only a close one is the same */
+    float first = 1e30f, second = 1e30f;
+    int j;
+    for (j = k - 8; j <= k + 8; j++) {
+        const ph_seg *t;
+        float ax, ay, bx, by, d;
+        if (j < 0 || j >= next->n) continue;
+        t = &next->seg[j];
+        if (t->rgb != s->rgb) continue;
+        ax = t->x0 - s->x0; ay = t->y0 - s->y0;
+        bx = t->x1 - s->x1; by = t->y1 - s->y1;
+        d = ax * ax + ay * ay > bx * bx + by * by ? ax * ax + ay * ay : bx * bx + by * by;
+        if (d < first) { second = first; first = d; best = t; }
+        else if (d < second) second = d;
+    }
+    /* repeated scenery (trench walls): if another stroke is nearly as close, do not guess */
+    if (first >= near2 || second < first * 9.0f + 4.0f) return NULL;
+    return best;
+}
+
+/* fill the gap between a trail copy and the next one, so it reads as a streak */
+static void ph_smear(const ph_seg *s, const ph_seg *t, double fac)
+{
+    float ax = t->x0 - s->x0, ay = t->y0 - s->y0, bx = t->x1 - s->x1, by = t->y1 - s->y1;
+    float move = (float)sqrt((ax * ax + ay * ay + bx * bx + by * by) * 0.5f);
+    int i, n;
+    if (move < 2.0f) return;                                /* standing still */
+    if (fabs(s->x1 - s->x0) < 1.5 && fabs(s->y1 - s->y0) < 1.5) {
+        ph_line(s->x0, s->y0, t->x0, t->y0, s, fac);        /* a dot: one stroke to where it went */
+        return;
+    }
+    n = (int)(move / 3.0f);
+    if (n > 6) n = 6;
+    for (i = 1; i <= n; i++) {
+        float u = (float)i / (float)(n + 1);
+        ph_line(s->x0 + ax * u, s->y0 + ay * u, s->x1 + bx * u, s->y1 + by * u, s, fac * 0.35);
+    }
+}
 
 static void ph_replay(void)
 {
@@ -421,15 +481,10 @@ static void ph_replay(void)
             if (fac < PH_FLOOR) continue;
         }
         for (k = 0; k < f->n; k++) {
-            const ph_seg *s = &f->seg[k];
-            double b = (double)s->intensity / 255.0 * fac * gamma_gain;
-            int r, gg, bl;
-            if (b > 1.0) b = 1.0;
-            r = (int)(RGB_RED(s->rgb) * b + 0.5);
-            gg = (int)(RGB_GREEN(s->rgb) * b + 0.5);
-            bl = (int)(RGB_BLUE(s->rgb) * b + 0.5);
-            if (r <= 0 && gg <= 0 && bl <= 0) continue;
-            beam_add_line(s->x0, s->y0, s->x1, s->y1, 0xFF, MAKE_RGB(r, gg, bl));
+            const ph_seg *s = &f->seg[k], *t;
+            ph_line(s->x0, s->y0, s->x1, s->y1, s, fac);
+            if (idx != ph_cur && (t = ph_match(&ph_buf[(idx + 1) % PH_FRAMES], k, s)) != NULL)
+                ph_smear(s, t, fac);
         }
     }
 }
@@ -444,6 +499,9 @@ static void present_now(void)
     } else
         ph_replay();
     beam_set_glow(menu_active ? 0.0f : (float)glow_level);
+    beam_set_hotspots(menu_active ? 0.0f : (float)hot_level);
+    beam_set_curve(menu_active ? 0.0f : (float)curve_level);
+    beam_set_reflection(menu_active ? 0.0f : (float)refl_level);
     beam_draw_all(beam_proj);
     glSwap();
     present_pending = 0;
@@ -676,9 +734,18 @@ static int plat_init(void)
     set_config_float("vector", "phosphor_ms", (float)ph_tau);
     gamma_gain = (double)get_config_float("vector", "brightness", 1.6f);
     set_config_float("vector", "brightness", (float)gamma_gain);
+    hot_level = get_config_int("vector", "hotspots", 0);
+    hot_level = hot_level < 0 ? 0 : hot_level > 10 ? 10 : hot_level;
+    curve_level = get_config_int("vector", "curve", 0);
+    curve_level = curve_level < 0 ? 0 : curve_level > 10 ? 10 : curve_level;
+    refl_level = get_config_int("vector", "reflection", 0);
+    refl_level = refl_level < 0 ? 0 : refl_level > 10 ? 10 : refl_level;
     glow_level = get_config_int("vector", "glow", 4);
     if (glow_level < 0) glow_level = 0;
     if (glow_level > 10) glow_level = 10;
+    set_config_int("vector", "hotspots", hot_level);
+    set_config_int("vector", "curve", curve_level);
+    set_config_int("vector", "reflection", refl_level);
     set_config_int("vector", "glow", glow_level);
 
     mouse_sens = get_config_float("input", "mouse_sensitivity", 0.25f);
@@ -852,6 +919,9 @@ static int save_shot(const char *path)
         glClear(GL_COLOR_BUFFER_BIT);
         ph_replay();
         beam_set_glow((float)glow_level);
+        beam_set_hotspots((float)hot_level);
+        beam_set_curve((float)curve_level);
+        beam_set_reflection((float)refl_level);
         beam_draw_all(beam_proj);
         glFinish();
         glPixelStorei(GL_PACK_ALIGNMENT, 1);
@@ -1073,7 +1143,7 @@ static float vfont_width(float sc, const char *s) { return (float)strlen(s) * 6.
 /* ---- the menu itself ---- */
 
 enum {
-    MI_PRESET, MI_FULL, MI_SCREEN, MI_VSYNC, MI_FLUID, MI_PHOS, MI_GLOW, MI_WIDTH,
+    MI_PRESET, MI_FULL, MI_SCREEN, MI_VSYNC, MI_FLUID, MI_PHOS, MI_GLOW, MI_HOT, MI_CURVE, MI_REFL, MI_WIDTH,
     MI_BRIGHT, MI_AUTOF, MI_AFHZ, MI_SENS, MI_INVERT, MI_CONTROLS, MI_PLAY, MI_COUNT
 };
 
@@ -1112,6 +1182,7 @@ static void menu_apply_preset(int which)
         beam_px = 2.0f;  update_beam_width();
         gamma_gain = 1.6;
         glow_level = 0;
+        hot_level = curve_level = refl_level = 0;
         autofire_enabled = 0;
     } else if (which == 1) {        /* pc moderne: 120Hz+, lueur douce, tir auto */
         set_wide(1);
@@ -1121,6 +1192,7 @@ static void menu_apply_preset(int which)
         beam_px = 2.0f;  update_beam_width();
         gamma_gain = 1.8;
         glow_level = 4;
+        hot_level = curve_level = refl_level = 0;
         autofire_enabled = 1;
         autofire_hz = 10.0f;
     }
@@ -1152,6 +1224,18 @@ static void menu_adjust(int dir)
         ph_tau += dir * 2.0;
         if (ph_tau < 0.0) ph_tau = 0.0;
         if (ph_tau > 60.0) ph_tau = 60.0;
+        break;
+    case MI_HOT:
+        hot_level += dir;
+        hot_level = hot_level < 0 ? 0 : hot_level > 10 ? 10 : hot_level;
+        break;
+    case MI_CURVE:
+        curve_level += dir;
+        curve_level = curve_level < 0 ? 0 : curve_level > 10 ? 10 : curve_level;
+        break;
+    case MI_REFL:
+        refl_level += dir;
+        refl_level = refl_level < 0 ? 0 : refl_level > 10 ? 10 : refl_level;
         break;
     case MI_GLOW:
         glow_level += dir;
@@ -1330,7 +1414,7 @@ static void menu_update(void)
 
     if (lf || rt) { menu_adjust(rt ? 1 : -1); menu_rep_t = now + 350.0; }
     else if ((lf_h || rt_h) && now >= menu_rep_t &&
-             (menu_sel == MI_PHOS || menu_sel == MI_GLOW || menu_sel == MI_WIDTH || menu_sel == MI_BRIGHT ||
+             (menu_sel == MI_PHOS || menu_sel == MI_GLOW || menu_sel == MI_HOT || menu_sel == MI_CURVE || menu_sel == MI_REFL || menu_sel == MI_WIDTH || menu_sel == MI_BRIGHT ||
               menu_sel == MI_AFHZ || menu_sel == MI_SENS)) {
         menu_adjust(rt_h ? 1 : -1);
         menu_rep_t = now + 60.0;
@@ -1346,7 +1430,7 @@ static void menu_emit(void)
 {
     static const char *labels[MI_COUNT] = {
         "PRESET", "FULLSCREEN", "SCREEN", "VSYNC", "SMOOTHNESS", "PHOSPHOR",
-        "GLOW", "LINE WIDTH", "BRIGHTNESS", "AUTOFIRE", "FIRE RATE",
+        "GLOW", "HOT SPOTS", "CURVE", "REFLECTION", "LINE WIDTH", "BRIGHTNESS", "AUTOFIRE", "FIRE RATE",
         "MOUSE", "INVERT PITCH", "CONTROLS", "PLAY"
     };
     const rgb_t C_TITLE = MAKE_RGB(255, 40, 40);
@@ -1354,7 +1438,7 @@ static void menu_emit(void)
     const rgb_t C_VALUE = MAKE_RGB(60, 220, 255);
     const rgb_t C_SEL   = MAKE_RGB(255, 230, 50);
     const rgb_t C_DIM   = MAKE_RGB(170, 40, 40);
-    const float sc = 3.4f, step = 26.0f;
+    const float sc = 2.7f, step = 22.0f;
     const float lx = -290.0f, vx = 60.0f;
     float y;
     char val[48];
@@ -1396,6 +1480,9 @@ static void menu_emit(void)
         case MI_VSYNC:  snprintf(val, sizeof val, "%s", swap_mode ? "ON" : "OFF"); break;
         case MI_FLUID:  snprintf(val, sizeof val, "%s", present_monitor ? "DISPLAY 120HZ+" : "ORIGINAL"); break;
         case MI_PHOS:   snprintf(val, sizeof val, "%d MS", (int)ph_tau); break;
+        case MI_HOT:    if (hot_level) snprintf(val, sizeof val, "%d", hot_level); else snprintf(val, sizeof val, "OFF"); break;
+        case MI_CURVE:  if (curve_level) snprintf(val, sizeof val, "%d", curve_level); else snprintf(val, sizeof val, "OFF"); break;
+        case MI_REFL:   if (refl_level) snprintf(val, sizeof val, "%d", refl_level); else snprintf(val, sizeof val, "OFF"); break;
         case MI_GLOW:   if (glow_level) snprintf(val, sizeof val, "%d", glow_level); else snprintf(val, sizeof val, "OFF"); break;
         case MI_WIDTH:  snprintf(val, sizeof val, "%.1f", beam_px); break;
         case MI_BRIGHT: snprintf(val, sizeof val, "%.1f", gamma_gain); break;

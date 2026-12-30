@@ -42,7 +42,10 @@ void beam_shutdown(void);
 // 1 = additive blending, for color vector games (the default).
 // 0 = sorted alpha-over, for B/W games where brighter beams occlude darker.
 void beam_set_color_mode(int additive);
-void beam_set_glow(float amount);        // halo around the beams, 0 = off
+void beam_set_glow(float amount);
+void beam_set_hotspots(float amount);   // 0..10, brighter line ends and corners
+void beam_set_curve(float amount);      // 0..10, curved tube face
+void beam_set_reflection(float amount); // 0..10, glass reflection in the corners
 
 // Queue one visible beam segment. Intensity 0..255 and the configured gain
 // modulate the color; a segment that modulates to black (a pen-up move) is

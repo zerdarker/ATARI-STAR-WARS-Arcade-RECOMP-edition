@@ -117,7 +117,8 @@ static GLuint vao_join, vbo_join;
 static GLuint vao_shot, vbo_shot;
 
 static GLint line_uproj = -1, line_uaa = -1;
-static GLint join_uproj = -1, join_uaa = -1, join_ustrength = -1, join_upremult = -1;
+static GLint join_uproj = -1, join_uaa = -1, join_ustrength = -1, join_upremult = -1, join_uwhite = -1;
+static float cfg_hot = 0.0f;
 static GLint shot_uproj = -1;
 
 // ----------------------------- shaders --------------------------------------
@@ -195,12 +196,13 @@ static const char *const fs_join =
 "in vec4  vColor;\n"
 "uniform float uAA;\n"
 "uniform float uPremult;\n"   // 1 = premultiplied output for the GL_MAX (additive) path
+"uniform float uWhite;\n"     // hot spots: how far the dot goes towards white
 "out vec4 frag;\n"
 "void main() {\n"
 "    float cov = clamp((vRad - length(vLocal))/uAA + 0.5, 0.0, 1.0);\n"
 "    if (cov <= 0.0) discard;\n"
 "    if (uPremult > 0.5)\n"
-"        frag = vec4(vColor.rgb * cov, cov);\n"        // GL_MAX: fills gaps, never sums over lines
+"        frag = vec4(mix(vColor.rgb, vec3(max(vColor.r, max(vColor.g, vColor.b))), uWhite) * cov, cov);\n"        // GL_MAX: fills gaps, never sums over lines
 "    else\n"
 "        frag = vec4(vColor.rgb, vColor.a * cov);\n"   // straight alpha-over (B/W)
 "}\n";
@@ -369,6 +371,68 @@ static void glow_draw(void)
 	glBindTexture(GL_TEXTURE_2D, 0);
 }
 
+// ----------------------------- tube curve -----------------------------------
+
+static const char *const fs_curve =
+"#version 330 core\n"
+"in vec2 vUV;\n"
+"uniform sampler2D uTex;\n"
+"uniform float uCurve;\n"
+"uniform float uReflect;\n"
+"out vec4 frag;\n"
+"void main() {\n"
+"    vec2 p = vUV * 2.0 - 1.0;\n"
+// Sampling outwards pulls the picture in: nothing is cut off, the corners go black.
+"    vec2 q = p * (1.0 + uCurve * vec2(0.006, 0.008) * p.yx * p.yx);\n"
+"    vec2 uv = q * 0.5 + 0.5;\n"
+"    vec3 c = vec3(0.0);\n"
+"    if (all(greaterThanEqual(uv, vec2(0.0))) && all(lessThanEqual(uv, vec2(1.0))))\n"
+"        c = texture(uTex, uv).rgb * (1.0 - uCurve * 0.015 * dot(p, p));\n"
+// Glass reflection: a still light in the corners of the pane, stronger at the top where room lights sit.
+"    if (uReflect > 0.0)\n"
+"        c += uReflect * 0.1 * smoothstep(0.85, 1.35, length(p)) * vec3(0.11, 0.12, 0.15) * (p.y > 0.0 ? 1.0 : 0.45);\n"
+"    frag = vec4(c, 1.0);\n"
+"}\n";
+
+static float  cfg_reflect = 0.0f;
+static GLint  curve_ureflect = -1;
+static float  cfg_curve = 0.0f;
+static GLuint prog_curve, curve_tex;
+static GLint  curve_uamount = -1;
+static int    curve_w, curve_h;
+
+static void curve_draw(void)
+{
+	GLint vp[4], target = 0;
+
+	glGetIntegerv(GL_VIEWPORT, vp);
+	glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &target);
+	if (vp[2] < 4 || vp[3] < 4) return;
+	glActiveTexture(GL_TEXTURE0);
+	if (!curve_tex) glGenTextures(1, &curve_tex);
+	glBindTexture(GL_TEXTURE_2D, curve_tex);
+	if (vp[2] != curve_w || vp[3] != curve_h)
+	{
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, vp[2], vp[3], 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+		curve_w = vp[2]; curve_h = vp[3];
+	}
+	glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)target);
+	glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, vp[0], vp[1], vp[2], vp[3]);
+
+	glDisable(GL_BLEND);
+	glUseProgram(prog_curve);
+	glUniform1f(curve_uamount, cfg_curve);
+	glUniform1f(curve_ureflect, cfg_reflect);
+	glBindVertexArray(vao_full);
+	glDrawArrays(GL_TRIANGLES, 0, 3);
+	glBindTexture(GL_TEXTURE_2D, 0);
+	glEnable(GL_BLEND);
+}
+
 // ----------------------------- helpers --------------------------------------
 
 static int clip255(int v)
@@ -438,6 +502,9 @@ static void release_gl(void)
 	if (prog_join) { glDeleteProgram(prog_join); prog_join = 0; }
 	if (prog_shot) { glDeleteProgram(prog_shot); prog_shot = 0; }
 	glow_release();
+	if (curve_tex) { glDeleteTextures(1, &curve_tex); curve_tex = 0; }
+	if (prog_curve) { glDeleteProgram(prog_curve); prog_curve = 0; }
+	curve_w = curve_h = 0;
 	line_uproj = line_uaa = -1;
 	join_uproj = join_uaa = join_ustrength = join_upremult = -1;
 	shot_uproj = -1;
@@ -505,6 +572,7 @@ int beam_init(void)
 	join_uaa = glGetUniformLocation(prog_join, "uAA");
 	join_ustrength = glGetUniformLocation(prog_join, "uStrength");
 	join_upremult = glGetUniformLocation(prog_join, "uPremult");
+	join_uwhite = glGetUniformLocation(prog_join, "uWhite");
 	shot_uproj = glGetUniformLocation(prog_shot, "uProj");
 
 	// These shaders are fixed strings, so a missing uniform means the driver
@@ -564,6 +632,9 @@ int beam_init(void)
 		blur_ulift = glGetUniformLocation(prog_blur, "uLift");
 		glGenVertexArrays(1, &vao_full);
 	}
+	prog_curve = link_prog(vs_full, fs_curve, "beam_curve");
+	if (prog_curve) curve_uamount = glGetUniformLocation(prog_curve, "uCurve");
+	if (prog_curve) curve_ureflect = glGetUniformLocation(prog_curve, "uReflect");
 
 	glBindVertexArray(0);
 	glBindBuffer(GL_ARRAY_BUFFER, 0);
@@ -597,6 +668,9 @@ void beam_shutdown(void)
 void beam_set_color_mode(int additive) { g_additive = additive ? 1 : 0; }
 void beam_set_linewidth(float w) { cfg_linewidth = w; }
 void beam_set_glow(float amount) { cfg_glow = amount; }
+void beam_set_hotspots(float amount) { cfg_hot = amount; }
+void beam_set_curve(float amount) { cfg_curve = amount; }
+void beam_set_reflection(float amount) { cfg_reflect = amount; }
 void beam_set_gain(int gain) { cfg_gain = gain; }
 void beam_set_smoothing(float feather) { cfg_smoothing = feather; }
 void beam_set_corner_strength(float s) { cfg_corner = s; }
@@ -791,6 +865,18 @@ void beam_draw_all(const float *proj16)
 		glBindVertexArray(vao_join);
 		glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, g_njoins);
 		if (g_additive) glBlendEquation(GL_FUNC_ADD);
+
+		// Hot spots: the beam dwells at line ends and corners, so they burn brighter.
+		if (g_additive && cfg_hot > 0.0f)
+		{
+			glBlendColor(0.0f, 0.0f, 0.0f, cfg_hot * 0.09f);
+			glBlendFunc(GL_CONSTANT_ALPHA, GL_ONE);
+			glUniform1f(join_ustrength, 1.7f);
+			glUniform1f(join_uwhite, 0.55f);
+			glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, g_njoins);
+			glUniform1f(join_uwhite, 0.0f);
+			glBlendFunc(GL_SRC_ALPHA, GL_ONE);
+		}
 	}
 
 	// Shots: procedural radial core + halo, always additive.
@@ -806,6 +892,7 @@ void beam_draw_all(const float *proj16)
 	}
 
 	if (cfg_glow > 0.0f && prog_blur && g_additive) glow_draw();
+	if ((cfg_curve > 0.0f || cfg_reflect > 0.0f) && prog_curve && vao_full) curve_draw();
 
 	glBindVertexArray(0);
 	glBindBuffer(GL_ARRAY_BUFFER, 0);
