@@ -100,7 +100,11 @@ The two VR modes sound different, because you are not sitting in the same place.
 
 ### The cabinet and the arcade
 
-- **A cabinet rebuilt from the original:** I worked from cut plans, Atari's manual and photos of real machines.
+![The cockpit cabinet, modelled in Blender, turning on itself](docs/vr/cabinet-turntable.gif)
+
+*The cockpit cabinet, modelled in Blender.*
+
+- **A cabinet rebuilt from the original, in Blender:** I modelled it in 3D from cut plans, Atari's manual and photos of real machines.
 - **30% larger than the real one.** *Why:* at life size I felt cramped in the headset. The game picture keeps the same apparent size.
 - **The yoke follows your aim:** it turns left and right, and its grips tilt.
 - **The screen reflects in the cockpit,** within a limit. *Why:* a white flash must not dazzle you.
@@ -161,8 +165,6 @@ Windows SmartScreen or an antivirus may ask you to confirm the first launch.
 | ![Star Wars](docs/widescreen/starwars-play.png) | ![ESB walkers](docs/widescreen/esb-walkers.png) |
 | ![Star Wars title](docs/widescreen/starwars-title.png) | ![ESB space](docs/widescreen/esb-space.png) |
 
-![Options menu](docs/widescreen/options-menu.png)
-
 ## Features
 
 | | |
@@ -180,7 +182,11 @@ Windows SmartScreen or an antivirus may ask you to confirm the first launch.
 
 ## Display options (F1)
 
-Open the menu with **F1** (the game pauses). The display settings are **shared by both games**.
+Open the menu with **F1** (the game pauses).
+
+**Set it once, for both games.** The display settings are shared: what you change in Star Wars also applies to The Empire Strikes Back, and the other way round. VR has its own picture settings.
+
+![Options menu of version 2.0](docs/widescreen/options-menu.png)
 
 | Line | What it does | Values |
 |---|---|---|

@@ -100,7 +100,11 @@ Les deux modes VR n'ont pas le même son, parce qu'on n'y est pas assis au même
 
 ### La borne et la salle
 
-- **Une borne refaite d'après l'originale :** j'ai travaillé à partir de plans de découpe, du manuel d'Atari et de photos de vraies bornes.
+![La borne cockpit, modélisée sous Blender, qui tourne sur elle-même](docs/vr/cabinet-turntable.gif)
+
+*La borne cockpit, modélisée sous Blender.*
+
+- **Une borne refaite sous Blender d'après l'originale :** je l'ai modélisée en 3D à partir de plans de découpe, du manuel d'Atari et de photos de vraies bornes.
 - **Elle est 30 % plus grande que la vraie.** *Pourquoi :* à taille réelle, je m'y sentais trop à l'étroit dans le casque. L'image du jeu garde la même taille à l'œil.
 - **La manette bouge avec votre visée :** elle tourne à gauche et à droite, et les poignées basculent.
 - **L'écran se reflète dans l'habitacle,** avec une limite. *Pourquoi :* un éclair blanc ne doit pas éblouir.
@@ -156,8 +160,6 @@ demander une confirmation au premier lancement.
 |---|---|
 | ![Star Wars en 2D](docs/vr/star-wars-2d.gif) | ![L'Empire en 2D](docs/vr/empire-2d.gif) |
 
-![Menu d'options](docs/widescreen/options-menu.png)
-
 ## Fonctions
 
 | | |
@@ -175,7 +177,11 @@ demander une confirmation au premier lancement.
 
 ## Réglages d'affichage (F1)
 
-**F1** ouvre le menu et met le jeu en pause. Ces réglages sont **communs aux deux jeux** ; ceux de la VR sont à part.
+**F1** ouvre le menu et met le jeu en pause.
+
+**Un seul réglage pour les deux jeux.** Les réglages d'affichage sont communs : ce que vous changez dans Star Wars s'applique aussi à L'Empire contre-attaque, et inversement. Ceux de la VR sont à part.
+
+![Menu d'options de la version 2.0](docs/widescreen/options-menu.png)
 
 | Ligne | Effet | Valeurs |
 |---|---|---|
