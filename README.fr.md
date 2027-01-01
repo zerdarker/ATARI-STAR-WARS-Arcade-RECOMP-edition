@@ -262,6 +262,13 @@ Les détails sont dans la [page en anglais](README.md#building), ainsi que les c
 - Chargeur et en-têtes OpenXR : The Khronos Group (Apache-2.0 OR MIT).
 - Licences des sources : voir [LICENSE](LICENSE) et les en-têtes SPDX de chaque fichier.
 
+### Visuels de la borne
+
+**Tous les visuels de la borne d'arcade appartiennent à Atari et à Lucasfilm Ltd. :**
+décors des flancs, enseigne, panneau de commande, logos, personnages et vaisseaux. Ils
+ne sont montrés ici que pour recréer la machine d'origine de 1983. Ils ne sont **pas**
+couverts par la licence libre de ce projet, et aucun droit de les réutiliser n'est accordé.
+
 *Star Wars* et *The Empire Strikes Back* sont des marques de Lucasfilm Ltd. Les jeux sont
 © Atari / Atari Games. Projet de fan non commercial, sans lien avec Lucasfilm, Disney ou Atari,
 ni approuvé par eux. **Aucune donnée des ROM n'est distribuée** : il vous faut vos propres ROM.

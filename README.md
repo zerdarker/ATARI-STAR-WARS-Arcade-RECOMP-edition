@@ -325,6 +325,13 @@ Full details, addresses and values: [Star Wars changes](docs/widescreen/PATCHES-
 - Source licenses: see [LICENSE](LICENSE) and the SPDX headers of each file
   (GPL-2.0 / GPL-3.0-or-later, plus the Unlicense/MIT-style vendored files).
 
+### Cabinet artwork
+
+**All the visuals of the arcade cabinet belong to Atari and Lucasfilm Ltd.:** side
+art, marquee, control panel, logos, characters and ships. They are shown here only
+to recreate the original 1983 machine. They are **not** covered by this project's
+open-source license, and no right to reuse them is granted.
+
 *Star Wars* and *The Empire Strikes Back* are trademarks of Lucasfilm Ltd. The
 games are © Atari / Atari Games. This is a non-commercial fan project, not
 affiliated with or endorsed by Lucasfilm, Disney or Atari. **No ROM data is
