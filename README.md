@@ -39,6 +39,10 @@ reality**, in the cockpit cabinet or with the battle all around you.
 |---|---|
 | ![Star Wars in the cabinet](docs/vr/star-wars-cabinet.gif) | ![Empire in the cabinet](docs/vr/empire-cabinet.gif) |
 
+**Lean out of the cabinet to see its side art**
+
+![Lean out of the cabinet to see its side art](docs/vr/cabinet-outside.gif)
+
 Both games can now be played in a VR headset, in two ways: sitting in the arcade cabinet, or with no cabinet, in the middle of the battle. The classic 2D versions are still there, with two fixes.
 
 **What it brings.** In 1983 you climbed into a cabin to fly an X-wing. On a PC monitor the cabin, the distance of the ships and the sound all around you were missing. VR gives all three back: sit in the machine as it was, or step through the screen.

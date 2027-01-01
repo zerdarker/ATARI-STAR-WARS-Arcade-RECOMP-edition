@@ -39,6 +39,10 @@ Les menus du programme et les documents techniques sont en anglais.
 |---|---|
 | ![Star Wars in the cabinet](docs/vr/star-wars-cabinet.gif) | ![Empire in the cabinet](docs/vr/empire-cabinet.gif) |
 
+**Penchez-vous hors de la borne pour voir ses décors extérieurs**
+
+![Penchez-vous hors de la borne pour voir ses décors extérieurs](docs/vr/cabinet-outside.gif)
+
 Les deux jeux se jouent maintenant dans un casque VR, de deux façons : assis dans la borne d'arcade, ou sans borne, au milieu de la bataille. Les versions 2D classiques restent là, avec deux corrections.
 
 **Ce que ça apporte.** En 1983, on s'asseyait dans une cabine pour piloter un X-wing. Sur un écran de PC, il manquait la cabine, la distance des vaisseaux et le son tout autour. La VR rend les trois : on retrouve la borne telle qu'elle était, ou on passe de l'autre côté de l'écran.
