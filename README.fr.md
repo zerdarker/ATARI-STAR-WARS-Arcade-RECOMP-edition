@@ -47,24 +47,24 @@ Les deux jeux se jouent maintenant dans un casque VR, de deux façons : assis da
 
 **Ce que ça apporte.** En 1983, on s'asseyait dans une cabine pour piloter un X-wing. Sur un écran de PC, il manquait la cabine, la distance des vaisseaux et le son tout autour. La VR rend les trois : on retrouve la borne telle qu'elle était, ou on passe de l'autre côté de l'écran.
 
-**Notre règle : ne pas toucher au jeu d'origine.** Sa vitesse et ses règles restent celles d'Atari. La VR ne change que la façon de le montrer, de l'entendre et de le commander. Il y a une seule exception, le niveau des marcheurs de L'Empire, expliquée plus bas.
+**Ma règle : ne pas toucher au jeu d'origine.** Sa vitesse et ses règles restent celles d'Atari. La VR ne change que la façon de le montrer, de l'entendre et de le commander. Il y a une seule exception, le niveau des marcheurs de L'Empire, expliquée plus bas.
 
 ### Deux façons de jouer en VR
 
-- **Full VR.** Pas d'écran ni de borne : les vaisseaux, les étoiles et les tirs sont à leur distance autour de vous. *Pourquoi c'est possible :* le jeu de 1983 calculait déjà la distance de chaque objet pour le dessiner. Nous récupérons ce calcul, nous n'inventons pas un relief.
+- **Full VR.** Pas d'écran ni de borne : les vaisseaux, les étoiles et les tirs sont à leur distance autour de vous. *Pourquoi c'est possible :* le jeu de 1983 calculait déjà la distance de chaque objet pour le dessiner. Je récupère ce calcul, je n'invente pas un relief.
 - **Dans la borne.** Vous êtes assis dans la borne cockpit, avec le jeu à plat sur son écran. *Pourquoi à plat :* c'est ainsi qu'on y jouait en salle.
 
-### L'image : ce que nous avons choisi, et pourquoi
+### L'image : ce que j'ai choisi, et pourquoi
 
 - **Le viseur s'adapte à la distance.** Il se place à la profondeur de ce que vous visez : un TIE, un mur ou le sol de la tranchée. S'il n'y a rien dessous, il repart au loin. *Pourquoi :* s'il restait à une distance fixe, les yeux devraient choisir entre le viseur et la cible, et verraient l'un des deux en double. Le passage dure environ 60 millièmes de seconde : plus lent, il traînait derrière la cible.
 - **Les lasers finissent sur le viseur.** Ils partent des canons et rejoignent le point visé en ligne droite. *Pourquoi :* sans cela, ils semblaient pliés ou dédoublés à mi-chemin.
-- **Un relief mesuré, pas spectaculaire.** *Pourquoi :* nous avons essayé plus fort, et cela faisait mal aux yeux. Nous sommes revenus au réglage confortable.
-- **Une image fluide, à la vitesse d'origine.** Le jeu ne recalcule son monde que 10 à 20 fois par seconde. Nous ajoutons les images intermédiaires. Le mouvement n'occupe que 60 % du temps entre deux calculs. *Pourquoi 60 % :* étalé sur tout l'intervalle, le jeu paraissait plus lent que l'original, alors que sa vitesse était la même. Le prix à payer est un léger retard de l'image, d'environ 60 millièmes de seconde.
+- **Un relief mesuré, pas spectaculaire.** *Pourquoi :* j'ai essayé plus fort, et cela me faisait mal aux yeux. J'ai repris le réglage confortable.
+- **Une image fluide, à la vitesse d'origine.** Le jeu ne recalcule son monde que 10 à 20 fois par seconde. J'ajoute les images intermédiaires. Le mouvement n'occupe que 60 % du temps entre deux calculs. *Pourquoi 60 % :* étalé sur tout l'intervalle, le jeu paraissait plus lent que l'original, alors que sa vitesse était la même. Le prix à payer est un léger retard de l'image, d'environ 60 millièmes de seconde.
 - **Les traits sont suivis un par un d'une image à l'autre.** *Pourquoi :* quand un vaisseau tournait, ses traits s'échangeaient entre eux et il semblait se déformer.
 - **La tranchée est dessinée un peu plus grande en full VR.** *Pourquoi :* ses murs passaient trop près des yeux et le viseur se retrouvait derrière eux.
 - **Le score et les boucliers restent au premier plan, les étoiles tout au fond.** *Pourquoi :* on lit les informations sans chercher, et l'espace garde sa profondeur.
 - **Le logo et le texte d'introduction fuient vers l'horizon,** comme au cinéma.
-- **Des traits plus fins,** d'environ 40 % par rapport à nos premiers essais. *Pourquoi :* épais, ils cachaient les détails des vaisseaux. Les étoiles gardent leur taille, sinon elles disparaissaient.
+- **Des traits plus fins,** d'environ 40 % par rapport à mes premiers essais. *Pourquoi :* épais, ils cachaient les détails des vaisseaux. Les étoiles gardent leur taille, sinon elles disparaissaient.
 - **Votre vaisseau reste devant les ennemis,** et l'Executor est loin derrière le texte. *Pourquoi :* sur un écran plat, tout est au même niveau ; en relief, un objet lointain affiché devant saute aux yeux.
 - **Pas de traînée lumineuse en VR.** *Pourquoi :* elle est belle sur un écran, mais dans un casque elle peut faire voir double. Les réglages de la VR sont donc séparés de ceux de la 2D.
 
@@ -78,7 +78,7 @@ Les deux modes VR n'ont pas le même son, parce qu'on n'y est pas assis au même
 - **Le circuit de la vraie carte son.** Jed Margolin, l'ingénieur d'Atari, y avait mis un « faux stéréo » : le son passe dans un circuit qui le retarde de 13,5 millièmes de seconde, puis il est ajouté à gauche et retranché à droite. La musique est aussi un peu plus basse que les bruitages, comme sur la carte d'origine. *Pourquoi :* c'est ce qui élargissait le son dans la cabine.
 - **Une très légère résonance.** Le son rebondit un peu sur les parois, le toit et le sol. *Pourquoi :* on doit sentir qu'on est dans une cabine fermée, sans que cela gêne le jeu.
 - **Des aigus relevés.** *Pourquoi :* sans cela, la cabine étouffait le son.
-- **Environ 5 décibels de graves en plus.** *Pourquoi :* il en manquait pour l'immersion lors des essais.
+- **Environ 5 décibels de graves en plus.** *Pourquoi :* il m'en manquait pour l'immersion pendant mes essais.
 - **L'ambiance de la salle d'arcade autour de vous.** Elle arrive étouffée par les deux côtés ouverts et un peu de derrière, environ 25 décibels sous le jeu. *Pourquoi si bas :* c'est un habillage, le son du jeu passe toujours en premier. Son volume se règle (`arcade_volume`), jusqu'à la couper.
 
 **En full VR : un son binaural, tout autour de vous**
@@ -94,21 +94,21 @@ Les deux modes VR n'ont pas le même son, parce qu'on n'y est pas assis au même
 **Dans le menu VR**
 
 - **L'ouverture de Star Wars ou la marche impériale,** selon le jeu choisi. Elles sont jouées par les puces sonores des bornes d'origine. *Pourquoi :* le menu jouait d'abord la Cantina, et c'est le grand thème qu'on attend en entrant.
-- **Un volume plus bas** que dans les premiers essais, où elle était trop forte.
+- **Un volume plus bas** que dans mes premiers essais, où je la trouvais trop forte.
 
-**Dans tous les modes, 2D comprise :** les voix vont 5 % plus vite et sont un peu plus aiguës. *Pourquoi :* la borne fait tourner sa puce vocale plus vite que la normale, et nos voix étaient trop lentes. Le reste du son 2D n'a pas changé.
+**Dans tous les modes, 2D comprise :** les voix vont 5 % plus vite et sont un peu plus aiguës. *Pourquoi :* la borne fait tourner sa puce vocale plus vite que la normale, et mes voix étaient trop lentes. Le reste du son 2D n'a pas changé.
 
 ### La borne et la salle
 
-- **Une borne refaite d'après l'originale :** plans de découpe, manuel d'Atari et photos de vraies bornes.
-- **Elle est 30 % plus grande que la vraie.** *Pourquoi :* à taille réelle, on s'y sentait trop à l'étroit dans le casque. L'image du jeu garde la même taille à l'œil.
+- **Une borne refaite d'après l'originale :** j'ai travaillé à partir de plans de découpe, du manuel d'Atari et de photos de vraies bornes.
+- **Elle est 30 % plus grande que la vraie.** *Pourquoi :* à taille réelle, je m'y sentais trop à l'étroit dans le casque. L'image du jeu garde la même taille à l'œil.
 - **La manette bouge avec votre visée :** elle tourne à gauche et à droite, et les poignées basculent.
 - **L'écran se reflète dans l'habitacle,** avec une limite. *Pourquoi :* un éclair blanc ne doit pas éblouir.
 - **Une salle d'arcade des années 80 autour de vous :** 24 bornes, chacune avec son jeu inventé qui tourne à l'écran, quelques joueurs de dos, une lumière qui bouge sur la moquette. *Pourquoi si sombre :* elle donne de la vie sans distraire du jeu.
 
 ### Les commandes en VR
 
-- **Viser :** pointez la manette vers l'image, à droite ou à gauche au choix. *Pourquoi :* nous avions d'abord imité les poignées de la borne, à deux mains. C'était trop compliqué ; pointer est plus précis.
+- **Viser :** pointez la manette vers l'image, à droite ou à gauche au choix. *Pourquoi :* j'avais d'abord imité les poignées de la borne, à deux mains. C'était trop compliqué ; pointer est plus précis.
 - **Recentrer :** le bouton de côté de la main qui vise. *Pourquoi :* pour jouer les mains posées sur les genoux.
 - **Tirer :** les gâchettes. **Crédit :** clic sur un joystick. **Quitter la VR :** bouton Y.
 - **Câble de remorquage de L'Empire :** bouton X de la manette gauche, ou A ou B à droite. *Pourquoi pas les gâchettes :* les câbles sont comptés, et le tir automatique les viderait d'un coup.
@@ -130,8 +130,8 @@ Les deux modes VR n'ont pas le même son, parce qu'on n'y est pas assis au même
 
 ### À savoir
 
-- Conçu avec un Meta Quest 3 et Virtual Desktop. Les autres casques n'ont pas été essayés.
-- L'écran en relief dans la borne n'existe pas encore.
+- Je l'ai conçu et essayé avec un Meta Quest 3 et Virtual Desktop. Je n'ai pas essayé d'autres casques.
+- Je n'ai pas encore fait l'écran en relief dans la borne.
 - Aucune ROM n'est fournie.
 - Ambiance de salle : « Arcade 1983 » d'Andy Hofle, usage non commercial.
 

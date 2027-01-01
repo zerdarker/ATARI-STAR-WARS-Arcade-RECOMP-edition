@@ -47,24 +47,24 @@ Both games can now be played in a VR headset, in two ways: sitting in the arcade
 
 **What it brings.** In 1983 you climbed into a cabin to fly an X-wing. On a PC monitor the cabin, the distance of the ships and the sound all around you were missing. VR gives all three back: sit in the machine as it was, or step through the screen.
 
-**Our rule: leave the original game alone.** Speed and rules are still Atari's. VR only changes how the game is shown, heard and controlled. There is one exception, the walkers level of Empire, explained below.
+**My rule: leave the original game alone.** Speed and rules are still Atari's. VR only changes how the game is shown, heard and controlled. There is one exception, the walkers level of Empire, explained below.
 
 ### Two ways to play in VR
 
-- **Full VR.** No screen, no cabinet: ships, stars and shots sit at their own distance around you. *Why it works:* the 1983 program already worked out how far away every object was in order to draw it. We use those distances; the depth is not invented.
+- **Full VR.** No screen, no cabinet: ships, stars and shots sit at their own distance around you. *Why it works:* the 1983 program already worked out how far away every object was in order to draw it. I use those distances; I did not invent the depth.
 - **In the cabinet.** You sit in the cockpit machine, with the flat game on its screen. *Why flat:* that is how it was played in the arcades.
 
-### The picture, and why it is that way
+### The picture: what I chose, and why
 
 - **The sight adapts to distance.** It moves to the depth of whatever you aim at: a TIE, a trench wall, the floor. With nothing under it, it goes back to the distance. *Why:* at a fixed depth, your eyes would have to choose between sight and target, and see one of them double. The move takes about 60 ms; slower, it lagged behind the target.
 - **Lasers end on the sight,** in a straight line from the guns. *Why:* they used to look bent or doubled halfway.
-- **Measured depth, not a show-off effect.** *Why:* we tried stronger, and it hurt the eyes.
-- **Smooth picture, original speed.** The game only works out its world 10 to 20 times a second; we add the pictures in between. The movement takes 60% of the time between two results. *Why 60%:* spread over all of it, the game felt slower than the original although its speed was the same. The cost is a small picture delay, about 60 ms.
+- **Measured depth, not a show-off effect.** *Why:* I tried stronger, and it hurt my eyes. I went back to the comfortable setting.
+- **Smooth picture, original speed.** The game only works out its world 10 to 20 times a second; I add the pictures in between. The movement takes 60% of the time between two results. *Why 60%:* spread over all of it, the game felt slower than the original although its speed was the same. The cost is a small picture delay, about 60 ms.
 - **Lines are followed one by one from one picture to the next.** *Why:* when a ship turned, its lines swapped places and it seemed to lose its shape.
 - **The trench is drawn slightly larger in full VR.** *Why:* its walls came too close to the eyes, and the sight ended up behind them.
 - **Score and shields in front, stars at the very back.** *Why:* you read at a glance, and space keeps its depth.
 - **The logo and the opening text recede to the horizon,** as in the films.
-- **Thinner lines,** about 40% thinner than in our first tests. *Why:* thick lines hid the details of the ships. Stars keep their size, or they would vanish.
+- **Thinner lines,** about 40% thinner than in my first tests. *Why:* thick lines hid the details of the ships. Stars keep their size, or they would vanish.
 - **Your own ship stays in front of the enemies,** and the Executor sits far behind the text. *Why:* on a flat screen everything is at one level; in depth, a distant object drawn in front is jarring.
 - **No phosphor trail in VR.** *Why:* it looks good on a monitor, but can make you see double in a headset. VR therefore has its own picture settings.
 
@@ -78,7 +78,7 @@ The two VR modes sound different, because you are not sitting in the same place.
 - **The circuit of the real sound board.** Atari engineer Jed Margolin gave it a "stereo faker": the sound goes through a 13.5 ms delay line, then is added on the left and subtracted on the right. The music is also a little quieter than the effects, as on the original board. *Why:* this is what widened the sound in the cabin.
 - **A very light resonance** from the walls, roof and floor. *Why:* you should feel the enclosed cabin without it getting in the way.
 - **Raised treble.** *Why:* without it, the cabin muffled the sound.
-- **About 5 dB more bass.** *Why:* tests showed it was missing.
+- **About 5 dB more bass.** *Why:* I missed it in my tests.
 - **The arcade around you,** muffled, through the two open sides and a little from behind, about 25 dB below the game. *Why so low:* it is background; the game always comes first. Its volume can be set (`arcade_volume`), down to off.
 
 *In full VR: binaural sound, all around you*
@@ -94,21 +94,21 @@ The two VR modes sound different, because you are not sitting in the same place.
 *In the VR menu*
 
 - **The Star Wars opening or the Imperial March,** depending on the game, played by the sound chips of the original boards. *Why:* the menu first played the Cantina tune, and the main theme is what you expect on the way in.
-- **Quieter** than in the first tests, where it was too loud.
+- **Quieter** than in my first tests, where I found it too loud.
 
-*In every mode, 2D included:* voices are 5% faster and slightly higher. *Why:* the cabinet runs its speech chip faster than standard, and our voices were too slow. The rest of the 2D sound is unchanged.
+*In every mode, 2D included:* voices are 5% faster and slightly higher. *Why:* the cabinet runs its speech chip faster than standard, and my voices were too slow. The rest of the 2D sound is unchanged.
 
 ### The cabinet and the arcade
 
-- **A cabinet rebuilt from the original:** cut plans, Atari's manual and photos of real machines.
-- **30% larger than the real one.** *Why:* at life size it felt cramped in the headset. The game picture keeps the same apparent size.
+- **A cabinet rebuilt from the original:** I worked from cut plans, Atari's manual and photos of real machines.
+- **30% larger than the real one.** *Why:* at life size I felt cramped in the headset. The game picture keeps the same apparent size.
 - **The yoke follows your aim:** it turns left and right, and its grips tilt.
 - **The screen reflects in the cockpit,** within a limit. *Why:* a white flash must not dazzle you.
 - **A 1980s arcade around you:** 24 machines, each with its own invented game running on screen, a few players seen from behind, light shifting on the carpet. *Why so dark:* it adds life without pulling you away from the game.
 
 ### VR controls
 
-- **Aim:** point either controller at the picture. *Why:* we first copied the cabinet's two-handed grips; it was too complicated, and pointing is more precise.
+- **Aim:** point either controller at the picture. *Why:* I first copied the cabinet's two-handed grips; it was too complicated, and pointing is more precise.
 - **Recentre:** the side button of the aiming hand. *Why:* so you can play with your hands on your knees.
 - **Fire:** triggers. **Coin:** click a stick. **Leave VR:** Y.
 - **Tow cable (Empire):** X on the left controller, or A or B on the right. *Why not the triggers:* cables are limited, and autofire would spend them all at once.
@@ -130,8 +130,8 @@ The two VR modes sound different, because you are not sitting in the same place.
 
 ### Good to know
 
-- Built with a Meta Quest 3 and Virtual Desktop. Other headsets have not been tried.
-- The 3D screen inside the cabinet does not exist yet.
+- I built and tested it with a Meta Quest 3 and Virtual Desktop. I have not tried other headsets.
+- I have not made the 3D screen inside the cabinet yet.
 - **No ROMs are included.**
 - Arcade ambience: "Arcade 1983" by Andy Hofle, non-commercial use.
 
