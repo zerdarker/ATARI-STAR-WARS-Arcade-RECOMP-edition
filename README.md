@@ -2,6 +2,10 @@
 
 # ATARI Star Wars Arcade — Recomp Edition
 
+[![Watch the trailer on YouTube](docs/vr/trailer.jpg)](https://youtu.be/oH2hwTSsn6s)
+
+**[▶ Watch the trailer on YouTube (4K, 1 min 47)](https://youtu.be/oH2hwTSsn6s)**
+
 **Star Wars (1983)** and **The Empire Strikes Back (1985)**, Atari's vector
 arcade classics, **recompiled for modern PCs**: a true 16:9
 field of view (not a stretched 4:3 picture), a vector-drawn options menu in the

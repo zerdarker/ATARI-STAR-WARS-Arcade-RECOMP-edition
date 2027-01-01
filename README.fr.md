@@ -2,6 +2,10 @@
 
 # ATARI Star Wars Arcade — Recomp Edition
 
+[![Voir la bande-annonce sur YouTube](docs/vr/trailer.jpg)](https://youtu.be/oH2hwTSsn6s)
+
+**[▶ Voir la bande-annonce sur YouTube (4K, 1 min 47)](https://youtu.be/oH2hwTSsn6s)**
+
 **Star Wars (1983)** et **The Empire Strikes Back (L'Empire contre-attaque, 1985)**,
 les classiques vectoriels d'Atari, **recompilés pour les PC d'aujourd'hui** : un vrai
 champ de vision 16:9 (pas une image 4:3 étirée), un menu d'options dessiné en vectoriel
