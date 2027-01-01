@@ -4,6 +4,7 @@
  *
  * I HANDLE SITE
  */
+#include "avg.h"
 #include "../sw.h"
 #include "sw_defs.h"
 #include "sw_proto.h"
@@ -52,12 +53,14 @@ void vwcurs(void)
 void vwcurc(void)
 {
     CK(0xB6CC);
+    uint16_t relief_y0 = Y;                          /* relief essai */
     D = VJSITE;                                      /* LB6CC  JOY MOVES CURSOR */
     wr16(Y, D);                                      /* LB6CF */
     Y = (uint16_t)(Y + 2);
     D = rd16(VGSITE);                                /* LB6D1 */
     wr16(Y, D);                                      /* LB6D4 */
     Y = (uint16_t)(Y + 2);
+    relief_range(relief_y0, Y, RELIEF_SIGHT);        /* the sight: as far as what it points at */
     CYC(30);
     RTS;                                             /* LB6D6 */
 }
@@ -68,6 +71,7 @@ void vwcurc(void)
 void vwplan(void)
 {
     CK(0xB6D7);
+    uint16_t relief_y0 = Y;                          /* relief essai */
     A = M8(SI_RSX);                                  /* LB6D7  SHIFT PLAYERS HOOD VIA CONTROLS */
     CYC(7);
     if ((A & 0x80)) {                                /* LB6D9  IFMI   */
@@ -126,6 +130,7 @@ void vwplan(void)
     wr16((uint16_t)(Y + 0x1C), D);                   /* LB732 */
     nz16(D);
     Y = (uint16_t)(Y + 0x1E);                        /* LB735  BUMP PAST PREVIOUS CLUMP */
+    relief_range(relief_y0, Y, 1536);                /* nose and four laser cannons: foreground */
     CCZ = (Y == 0);
     CYC(100);
     RTS;                                             /* LB738 */

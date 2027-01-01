@@ -4,6 +4,7 @@
  *
  * PANEL ON WALLS OF TRENCH OF BASE STAR
  */
+#include "avg.h"
 #include "../sw.h"
 #include "sw_defs.h"
 #include "sw_proto.h"
@@ -82,6 +83,7 @@ void vwpanel(void)
  */
 void pnvlw(void)
 {
+    uint16_t relief_dist = 0;
     CK(0xB43F);
     A = 0x00;                                        /* LB43F */
     M8(WG_FCB) = A;                                  /* LB441  NO BUMP TO NEXT FORCE FIELD CUE YET */
@@ -135,6 +137,7 @@ void pnvlw(void)
             A = MS_PSB2;                             /* LB497 */
             CYC(16);
             JSR(mgowt);                              /* LB499  GET PANELS CENTER POINT OUT THERE */
+            relief_dist = rd16(M_XP);                /* relief essai */
             A = M8(PN_DES);                          /* LB49C */
             CYC(9);
             if (A == 0x02) {                         /* LB4A0  IFEQ  ?GOT A FORCE FIELD TO COLOR CUE? */
@@ -219,7 +222,19 @@ void pnvlw(void)
                 JSR(bjgpnt);                         /* LB510  DO POINTS SPEEDILY */
             }
             CYC(8);
-            JSR(bjgdrw);                             /* LB513 */
+            {
+                uint16_t y0 = Y;
+                JSR(bjgdrw);                             /* LB513 */
+                relief_range(y0, Y, relief_dist);
+                {
+                    const int n = rd8((uint16_t)(TDRWNM + (int8_t)M8(BJ_ID)));
+                    for (int i = 0; i < n && i < 64; i++) {
+                        relief_px[i] = (int16_t)rd16((uint16_t)(M_GD + 0xC + 16 * i));
+                        relief_py[i] = (int16_t)rd16((uint16_t)(M_GD + 0xE + 16 * i));
+                    }
+                    relief_corners(y0, Y, n, (int16_t)VGOFFY);
+                }
+            }
 l_pnvlw_50:;
             CK(0xB516);
             D = rd16(M_Z0);                          /* LB516 */
@@ -294,6 +309,7 @@ l_pnvlw_60:;
  */
 void pnvrw(void)
 {
+    uint16_t relief_dist = 0;
     CK(0xB579);
     A = 0x00;                                        /* LB579 */
     M8(WG_FCB) = A;                                  /* LB57B  NO BUMP TO NEXT FORCE FIELD CUE YET */
@@ -347,6 +363,7 @@ void pnvrw(void)
             A = MS_PSB2;                             /* LB5D1 */
             CYC(16);
             JSR(mgowt);                              /* LB5D3  GET PANELS CENTER POINT OUT THERE */
+            relief_dist = rd16(M_XP);                /* relief essai */
             A = M8(PN_DES);                          /* LB5D6 */
             CYC(9);
             if (A == 0x02) {                         /* LB5DA  IFEQ  ?GOT A FORCE FIELD TO COLOR CUE? */
@@ -431,7 +448,19 @@ void pnvrw(void)
                 JSR(bjgpnt);                         /* LB64A  DO POINTS SPEEDILY */
             }
             CYC(8);
-            JSR(bjgdrw);                             /* LB64D */
+            {
+                uint16_t y0 = Y;
+                JSR(bjgdrw);                             /* LB64D */
+                relief_range(y0, Y, relief_dist);
+                {
+                    const int n = rd8((uint16_t)(TDRWNM + (int8_t)M8(BJ_ID)));
+                    for (int i = 0; i < n && i < 64; i++) {
+                        relief_px[i] = (int16_t)rd16((uint16_t)(M_GD + 0xC + 16 * i));
+                        relief_py[i] = (int16_t)rd16((uint16_t)(M_GD + 0xE + 16 * i));
+                    }
+                    relief_corners(y0, Y, n, (int16_t)VGOFFY);
+                }
+            }
 l_pnvrw_50:;
             CK(0xB650);
             D = rd16(M_Z0);                          /* LB650 */

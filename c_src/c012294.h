@@ -424,6 +424,11 @@ typedef struct ad_pokey {
     int32_t audio_level;
     uint32_t audio_head, audio_count;
     int16_t audio_queue[AD_POKEY_AUDIO_CAPACITY];
+    /* ad_pokey_audio_split(): each channel's share of the same level, integrated beside it */
+    bool    split;
+    int32_t part_level[4];
+    int64_t part_area[4], part_dc[4];
+    int16_t part_queue[4][AD_POKEY_AUDIO_CAPACITY];
 } ad_pokey;
 
 void ad_pokey_set_io(ad_pokey *p, const ad_pokey_io *io);
@@ -456,6 +461,10 @@ void ad_pokey_set_quiet_skip(ad_pokey *p, bool enabled);
 uint32_t ad_pokey_audio_available(const ad_pokey *p);
 uint64_t ad_pokey_audio_overruns(const ad_pokey *p);
 int ad_pokey_audio_read(ad_pokey *p, int16_t *dst, int n);
+/* The channels apart: each one's share of the DAC level, in proportion to its volume.  They add up to what
+ * ad_pokey_audio_read() gives (which stays the same) but for rounding.  Peek before you read: it consumes nothing. */
+void ad_pokey_audio_split(ad_pokey *p, bool on);
+int ad_pokey_audio_peek_channel(const ad_pokey *p, int channel, int16_t *dst, int n);
 
 /* Initialize once per instance with positive clock and sample rates.
  * init clears all state and host wiring; reset preserves cycles, allpot,

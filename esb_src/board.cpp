@@ -205,6 +205,11 @@ static void sound_catch_up(void)
     }
 }
 
+/* With several walkers the 1985 machine fell to 9 results a second and the whole level to slow motion.  There the
+ * main CPU does six times more and the tube draws three times faster: 49 ms a result, the pace of the levels in
+ * space, however full the screen (three times the CPU alone still fell to 106 ms).  Interrupts and sound keep theirs. */
+static bool walkers(void) { return SW.mem[0x4848] >= 0x20 && SW.mem[0x4848] <= 0x23; }
+
 /* Everything that is due before the main CPU's next step: the watchdog, the
  * periodic interrupt, the vector generator.  Returns 1 if that step will be
  * the 6809 taking the interrupt and not the instruction at PC. */
@@ -225,7 +230,8 @@ int sw_begin_step(void)
         SW.n_irq++;
         SW.next_irq += SW_IRQ_CYCLES;
     }
-    avg_run(&SW.vg, sw_ticks());
+    const uint64_t go = SW.vg.run_start, now = sw_ticks();
+    avg_run(&SW.vg, walkers() ? go + (now - go) * 3 : now);          /* the tube draws three times faster there */
     return SW.irq_pending && !(cpu0->GetCC() & cpu_m6809::CC_I);
 }
 
@@ -240,7 +246,21 @@ int sw_exec_step(void)
     } else {
         SW.pc_hit[SW_MAIN][pc >> 3] |= (uint8_t)(1u << (pc & 7));
     }
+    const int way = SW.mem[0x4CA3] << 8 | SW.mem[0x4CA4];
     c = cpu0->step();
+    if (walkers()) {
+        /* The level ends when the walkers' way to the generator, 800 long, is done: 5 or 6 a result.  Results come
+         * three times as often as in 1985: 2 each, or the level lasts 7 seconds and not 20. */
+        const int gone = (int16_t)((SW.mem[0x4CA3] << 8 | SW.mem[0x4CA4]) - way);
+        if (pc == 0x9C08 && (gone == 5 || gone == 6)) {
+            SW.mem[0x4CA3] = (uint8_t)((way + 2) >> 8);
+            SW.mem[0x4CA4] = (uint8_t)(way + 2);
+        }
+        static int left;
+        left += c;
+        c = left / 6;
+        left %= 6;
+    }
     SW.cyc += (uint64_t)c;
     SW.n_steps[SW_MAIN]++;
     sound_catch_up();

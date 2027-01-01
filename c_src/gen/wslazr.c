@@ -4,6 +4,7 @@
  *
  * LAZARS
  */
+#include "avg.h"
 #include "../sw.h"
 #include "sw_defs.h"
 #include "sw_proto.h"
@@ -204,6 +205,8 @@ l_vwlaz_5:;
 void lazvw(void)
 {
     CK(0xAF87);
+    uint16_t relief_d = RELIEF_BOLT;                 /* relief essai: depth along the bolt */
+    relief_range((uint16_t)(Y - 4), Y, relief_d);    /* the move to the cannon */
     U = TLZFR;                                       /* LAF87  FULL FIRE COLORS */
     U = (uint16_t)(U + (int8_t)B);                   /* LAF8A  ADD OFFSET TO COLORS */
     A = M8(LZ_HIT);                                  /* LAF8C */
@@ -264,6 +267,8 @@ l_lazvw_26:;
     A |= 0xE0;                                       /* LAFCF  DEFAULT BRITE */
     wr16(Y, D);                                      /* LAFD1  AND VECTORIZE X */
     Y = (uint16_t)(Y + 2);
+    if (relief_d < RELIEF_BOLT + 6) relief_d++;
+    relief_range((uint16_t)(Y - 4), Y, relief_d);
     D = rd16(TMPDX);                                 /* LAFD3  KEEP GOING TILL WE ARRIVE AT SITE */
     D = add16(D, 0x0008);                            /* LAFD5 */
     CYC(53);
@@ -293,6 +298,7 @@ l_lazvw_88:;
     A |= 0xE0;                                       /* LAFF7  BRITE */
     wr16(Y, D);                                      /* LAFF9 */
     Y = (uint16_t)(Y + 2);
+    relief_range((uint16_t)(Y - 4), Y, RELIEF_BOLT + 7);
     A = M8(LZ_HIT);                                  /* LAFFB */
     nz8(A);
     CYC(37);

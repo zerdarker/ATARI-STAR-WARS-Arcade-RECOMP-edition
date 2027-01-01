@@ -4,6 +4,7 @@
  *
  * GAME PLAY
  */
+#include "avg.h"
 #include "../sw.h"
 #include "sw_defs.h"
 #include "sw_proto.h"
@@ -4722,6 +4723,7 @@ l_778c:;
             CYC(10);
             if ((CCN ^ CCV)) {                       /* L778F  IFLT  ?Z WITHIN X FIELD OF VIEW? */
                 CYC(8);
+                uint16_t relief_y0 = Y;
                 JSR(objcen);                         /* L7791  THEN PROCESS THE CENTER POINT */
                 D = (VGSCAL+0x100);                  /* L7794 */
                 wr16(Y, D);                          /* L7797 */
@@ -4733,6 +4735,7 @@ l_778c:;
                 wr16(Y, D);                          /* L77A1 */
                 Y = (uint16_t)(Y + 2);
                 CYC(33);
+                relief_range(relief_y0, Y, rd16(0x5028));
             }
         }
     }
@@ -4779,7 +4782,9 @@ l_77cb:;
             CYC(10);
             if ((CCN ^ CCV)) {                       /* L77CE  IFLT  ?Z WITHIN X FIELD OF VIEW? */
                 CYC(8);
+                uint16_t relief_y0 = Y;
                 JSR(dthvw);                          /* L77D0 */
+                relief_range(relief_y0, Y, rd16(0x5028));
             }
         }
     }

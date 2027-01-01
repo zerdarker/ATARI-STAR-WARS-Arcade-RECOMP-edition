@@ -67,7 +67,7 @@
  *  test switch (1 = off); D3 FM; D2 TMS5220 not-ready; D1 /RS; D0 /WS.  A
  *  falling edge on /WS writes port B to the TMS5220; a falling edge on /RS
  *  latches its status for port B to read.  The 6532's /IRQ is the 6809's IRQ.
- *  The TMS5220 is clocked one sample every 189 cycles (8 kHz).
+ *  The TMS5220 is clocked one sample every 180 cycles (8400 Hz).
  */
 #include <cstdarg>
 #include <cstdio>

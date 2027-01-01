@@ -68,7 +68,7 @@ static void notify_clocks(ad_pokey *p, bool force);
 static void pot_step(ad_pokey *p);
 static void cycle_audio_step(ad_pokey *p, const uint32_t *borrows);
 static void cycle_audio_sample(ad_pokey *p);
-static int32_t cycle_audio_level(const ad_pokey *p);
+static int32_t cycle_audio_level(const ad_pokey *p, int32_t part[4]);
 static void audio_level_refresh(ad_pokey *p);
 static void cycle_audio_integrate(ad_pokey *p, int32_t level, uint32_t halves);
 static void audio_queue_clear(ad_pokey *p);
@@ -2089,6 +2089,8 @@ static void audio_queue_clear(ad_pokey *p)
     p->audio_area = 0;
     p->audio_head = p->audio_count = 0;
     p->audio_dc = 0;
+    memset(p->part_area, 0, sizeof p->part_area);
+    memset(p->part_dc, 0, sizeof p->part_dc);
 }
 
 /* The playback stage after the DAC curve: a one-pole DC block at dc_hz
@@ -2134,28 +2136,58 @@ int ad_pokey_audio_read(ad_pokey *p, int16_t *dst, int n)
     return n;
 }
 
+void ad_pokey_audio_split(ad_pokey *p, bool on)
+{
+    p->split = on;
+    audio_queue_clear(p);
+    audio_level_refresh(p);
+}
+
+int ad_pokey_audio_peek_channel(const ad_pokey *p, int channel, int16_t *dst, int n)
+{
+    if (!dst || n <= 0 || !p->split) return 0;
+    if ((uint32_t)n > p->audio_count) n = (int)p->audio_count;
+    for (int i = 0; i < n; ++i) dst[i] = p->part_queue[channel & 3][(p->audio_head + i) & (AD_POKEY_AUDIO_CAPACITY - 1)];
+    return n;
+}
+
 /* The DAC level for the current channel outputs, latches and volumes:
  * each channel whose output is high adds its AUDC volume's weight (the
  * four measured bit drops .12/.26/.56/1.12 V in .02 V units, summed per
  * nibble), and the shared curve turns the total into PCM. */
-static int32_t cycle_audio_level(const ad_pokey *p)
+static int32_t cycle_audio_level(const ad_pokey *p, int32_t part[4])
 {
     static const uint8_t weights[16] = {
         0,6,13,19,28,34,41,47,56,62,69,75,84,90,97,103
     };
-    unsigned sum = 0;
+    unsigned sum = 0, weight[4];
     for (int i = 0; i < 4; ++i) {
         uint8_t bit = p->out[i];
         if (i < 2) bit ^= p->highpass_latch[i];
         if (p->AUDC[i] & AUDC_VOLONLY) bit = 1;
-        if (bit) sum += weights[p->AUDC[i] & AUDC_VOLMASK];
+        weight[i] = bit ? weights[p->AUDC[i] & AUDC_VOLMASK] : 0;
+        sum += weight[i];
     }
+    if (part) for (int i = 0; i < 4; ++i) part[i] = sum ? g_dac_curve[sum] * (int32_t)weight[i] / (int32_t)sum : 0;
     return g_dac_curve[sum];
 }
 
 static void audio_level_refresh(ad_pokey *p)
 {
-    p->audio_level = cycle_audio_level(p);
+    p->audio_level = cycle_audio_level(p, p->split ? p->part_level : NULL);
+}
+
+/* One sample from the area under the level (see the comment inside cycle_audio_integrate()). */
+static int16_t audio_playback(const ad_pokey *p, int64_t area, int64_t *dc)
+{
+    const int64_t span = (int64_t)p->base_clock * 2;
+    int64_t raw = area * 65536;
+    raw = raw >= 0 ? (raw + (span >> 1)) / span : -((-raw + (span >> 1)) / span);
+    int64_t diff = raw - *dc;
+    int64_t output = (diff * (int64_t)p->audio_gain) >> 16;   /* Q16.16 */
+    *dc += (diff * (int64_t)p->audio_dc_alpha) >> 30;
+    output = (output + 32768) >> 16;                           /* to PCM */
+    return (int16_t)(output > 32767 ? 32767 : output < -32768 ? -32768 : output);
 }
 
 /* Integrate `level` over `halves` half clocks into the sample queue.
@@ -2169,6 +2201,7 @@ static void cycle_audio_integrate(ad_pokey *p, int32_t level, uint32_t halves)
         uint64_t span = sample_span - p->audio_phase;
         if (span > remaining) span = remaining;
         p->audio_area += (int64_t)level * (int64_t)span;
+        if (p->split) for (int i = 0; i < 4; ++i) p->part_area[i] += (int64_t)p->part_level[i] * (int64_t)span;
         p->audio_phase += span;
         remaining -= span;
         if (p->audio_phase == sample_span) {
@@ -2178,22 +2211,18 @@ static void cycle_audio_integrate(ad_pokey *p, int32_t level, uint32_t halves)
              * |area| <= 32767 * span so area * 65536 fits int64), the DC
              * tracker is a one-pole with its coefficient in Q30, and the
              * gain is Q16.16.  The result rounds to the nearest PCM step. */
-            int64_t raw = p->audio_area * 65536;
-            raw = raw >= 0 ? (raw + (int64_t)(sample_span >> 1)) / (int64_t)sample_span
-                           : -((-raw + (int64_t)(sample_span >> 1)) / (int64_t)sample_span);
-            int64_t diff = raw - p->audio_dc;
-            int64_t output = (diff * (int64_t)p->audio_gain) >> 16;   /* Q16.16 */
-            p->audio_dc += (diff * (int64_t)p->audio_dc_alpha) >> 30;
-            output = (output + 32768) >> 16;                           /* to PCM */
-            if (output > 32767) output = 32767;
-            if (output < -32768) output = -32768;
-            int64_t value = output;
+            const int16_t value = audio_playback(p, p->audio_area, &p->audio_dc);
             if (p->audio_count == AD_POKEY_AUDIO_CAPACITY) {
                 p->audio_head = (p->audio_head + 1) & (AD_POKEY_AUDIO_CAPACITY - 1);
                 --p->audio_count;
                 ++p->audio_dropped;
             }
-            p->audio_queue[(p->audio_head + p->audio_count++) & (AD_POKEY_AUDIO_CAPACITY - 1)] = (int16_t)value;
+            const uint32_t at = (p->audio_head + p->audio_count++) & (AD_POKEY_AUDIO_CAPACITY - 1);
+            p->audio_queue[at] = value;
+            if (p->split) for (int i = 0; i < 4; ++i) {
+                p->part_queue[i][at] = audio_playback(p, p->part_area[i], &p->part_dc[i]);
+                p->part_area[i] = 0;
+            }
             p->audio_area = 0;
             p->audio_phase = 0;
         }

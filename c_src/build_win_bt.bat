@@ -43,7 +43,7 @@ rem ---- the machine and the backend ------------------------------------------
 echo === sw_win.exe
 cl /nologo /O2 /W4 /std:c++17 /EHsc /MD /D_CRT_SECURE_NO_WARNINGS /I. /c hw.cpp app.cpp port.cpp /Foobj\win\ || exit /b 1
 cl /nologo /O2 /W4 /std:c11 /MD /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE /I. /Foobj\win\ ^
-   platform\windows\plat_win.c ^
+   platform\windows\plat_win.c platform\windows\vr.c platform\windows\vr_sound.c ^
    obj\win\hw.obj obj\win\app.obj obj\win\port.obj ^
    obj\win\avg.obj obj\win\mathbox.obj obj\win\x2212.obj obj\win\riot6532.obj ^
    obj\win\c012294.obj obj\win\tms5220.obj ^

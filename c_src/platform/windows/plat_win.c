@@ -37,6 +37,9 @@
 #include "ini.h"
 #include "colordefs.h"
 #include "miniz.h"
+#include "vr.h"
+#include "vr_hands.h"
+#include "vr_sound.h"
 #include <mmsystem.h>
 #pragma comment(lib, "winmm.lib")
 #pragma comment(lib, "user32.lib")
@@ -51,14 +54,16 @@ static const char *app_name = "Star Wars";
 #ifdef TRILOGY
 int  esb_app_init(const sw_app_opts *o);
 void esb_app_run(double now_ms);
+int  esb_app_frame(double now_ms);
 void esb_app_exit(void);
 void esb_app_get_stats(sw_app_stats *s);
 const char *esb_app_error(void);
 const char *esb_app_name(void);
-int  selector_main(HINSTANCE hInstance);
+int  selector_main(HINSTANCE hInstance, const char *test_dir);
 
 static int  app_init(const sw_app_opts *o) { return game_esb ? esb_app_init(o) : sw_app_init(o); }
 static void app_run(double now_ms) { if (game_esb) esb_app_run(now_ms); else sw_app_run(now_ms); }
+static int  app_frame(double now_ms) { return game_esb ? esb_app_frame(now_ms) : sw_app_frame(now_ms); }
 static void app_exit(void) { if (game_esb) esb_app_exit(); else sw_app_exit(); }
 static void app_get_stats(sw_app_stats *s) { if (game_esb) esb_app_get_stats(s); else sw_app_get_stats(s); }
 static const char *app_error(void) { return game_esb ? esb_app_error() : sw_app_error(); }
@@ -98,8 +103,12 @@ static void resolve_paths(void)
 #ifdef TRILOGY
     snprintf(stem, sizeof stem, "%s", game_esb ? "esb" : "starwars");   /* one exe, a file set per game */
 #endif
+#ifdef TRILOGY
+    snprintf(path_ini, sizeof path_ini, "%s%s%s.ini", exe_dir, stem, vr_wanted() ? "_vr" : "");   /* the headset has its own picture settings */
+#else
     snprintf(path_ini, sizeof path_ini, "%s%s.ini", exe_dir, stem);
-    snprintf(path_log, sizeof path_log, "%s%s.log", exe_dir, stem);
+#endif
+    snprintf(path_log, sizeof path_log, "%s%s%s.log", exe_dir, stem, vr_wanted() ? "_vr" : "");        /* a flat game does not wipe it */
     snprintf(path_nv,  sizeof path_nv,  "%s%s.nv", exe_dir, game_esb ? "esb" : "starwars");
 }
 
@@ -490,8 +499,17 @@ static void ph_replay(void)
     }
 }
 
+static int vr_on;
+
 static void present_now(void)
 {
+    if (vr_on && vr_frame(SCREEN_W, SCREEN_H, (float)glow_level) && !menu_active) {
+        glSwap();
+        present_pending = 0;
+        n_swaps++;
+        return;
+    }
+    if (vr_on) update_beam_width();         /* the headset sets its own */
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT);
     if (menu_active) {
@@ -635,7 +653,7 @@ static void pump_messages(void)
 /* lifecycle                                                           */
 /* ------------------------------------------------------------------ */
 
-static int   pokey_volume = 100, speech_volume = 100, master_volume = 100;
+static int   pokey_volume = 100, speech_volume = 100, master_volume = 100, hall_volume = 100;
 static int   audio_prime_blocks = 6;
 static float mouse_sens = 0.25f;          /* [input] mouse_sensitivity: A-to-D counts per mickey */
 static float key_rate = 400.0f;           /* [input] key_rate: counts per second on the arrow keys */
@@ -723,18 +741,19 @@ static int plat_init(void)
     set_config_int("main", "present_monitor", present_monitor);
     start_fullscreen = get_config_int("main", "fullscreen", 0) != 0;
     set_config_int("main", "fullscreen", start_fullscreen);
-    plat_wide = get_config_int("main", "widescreen", 1) != 0;
-    set_config_int("main", "widescreen", plat_wide);
+    plat_wide = get_config_int("main", "widescreen", 1) != 0 && !getenv("RELIEF_CABINE");   /* the cabinet's tube is 4:3 */
+    if (!getenv("RELIEF_CABINE")) set_config_int("main", "widescreen", plat_wide);
     DESIGN_W = plat_wide ? 1280 : 960;
 
     dsw0 = (uint8_t)get_config_int("dips", "dsw0", game_esb ? 0xF3 : 0x84);   /* factory settings */
-    dsw1 = (uint8_t)get_config_int("dips", "dsw1", 0x02);
+    dsw1 = (uint8_t)get_config_int("dips", "dsw1", vr_wanted() ? 0x00 : 0x02);      /* free play in the headset: no coin slot at hand */
     set_config_int("dips", "dsw0", dsw0);
     set_config_int("dips", "dsw1", dsw1);
+    LOG_INFO("coins: %s (dsw1 = %u)", dsw1 & 3 ? "needed" : "free play", dsw1);
 
     ph_tau = (double)get_config_float("vector", "phosphor_ms", 0.0f);
     set_config_float("vector", "phosphor_ms", (float)ph_tau);
-    gamma_gain = (double)get_config_float("vector", "brightness", 1.6f);
+    gamma_gain = (double)get_config_float("vector", "brightness", vr_wanted() ? 1.8f : 1.6f);
     set_config_float("vector", "brightness", (float)gamma_gain);
     hot_level = get_config_int("vector", "hotspots", 0);
     hot_level = hot_level < 0 ? 0 : hot_level > 10 ? 10 : hot_level;
@@ -742,7 +761,7 @@ static int plat_init(void)
     curve_level = curve_level < 0 ? 0 : curve_level > 10 ? 10 : curve_level;
     refl_level = get_config_int("vector", "reflection", 0);
     refl_level = refl_level < 0 ? 0 : refl_level > 10 ? 10 : refl_level;
-    glow_level = get_config_int("vector", "glow", 4);
+    glow_level = get_config_int("vector", "glow", vr_wanted() ? 2 : 4);
     if (glow_level < 0) glow_level = 0;
     if (glow_level > 10) glow_level = 10;
     set_config_int("vector", "glow", glow_level);
@@ -788,6 +807,10 @@ static int plat_init(void)
     set_config_int("sound", "pokey_volume", pokey_volume);
     set_config_int("sound", "speech_volume", speech_volume);
     set_config_int("sound", "latency_blocks", audio_prime_blocks);
+    if (vr_wanted()) {                                          /* the arcade around the cabinet, 0 = off */
+        hall_volume = get_config_int("sound", "arcade_volume", 100);
+        set_config_int("sound", "arcade_volume", hall_volume);
+    }
     if (!turbo && master_volume > 0) {
         if (mixer_init() != 0) LOG_ERROR("mixer_init failed; continuing without audio");
         stream_set_prime_blocks(audio_prime_blocks);
@@ -814,6 +837,16 @@ static int plat_init(void)
 
     timeBeginPeriod(1);
 
+    if (vr_wanted() && !turbo && !hidden_mode) {
+        vr_on = vr_init(wglGetCurrentDC(), wglGetCurrentContext());
+        if (vr_on) SetSwapMode(0);          /* the headset sets the pace, not the monitor */
+#ifdef TRILOGY
+        else return 1;                      /* back to the menu, which says so */
+#else
+        else msg_box(APP_NAME, "Casque introuvable : lance Virtual Desktop dans le casque, puis relance le jeu.");
+#endif
+    }
+
     if (!turbo && !hidden_mode) {
         { char t[400]; snprintf(t, sizeof t, "%s - %s", APP_NAME, KEY_HELP); set_window_title(t); }
         ShowWindow(hWnd, SW_SHOW);
@@ -821,7 +854,7 @@ static int plat_init(void)
         if (start_fullscreen && !is_fullscreen) ToggleFullscreen();
         window_active = GetForegroundWindow() == hWnd;
         apply_capture();
-        menu_active = 1;                /* vector options over the attract mode */
+        menu_active = getenv("RELIEF_CASQUE") == NULL && !vr_wanted();   /* vector options over the attract mode; not in the headset */
     }
     return 0;
 }
@@ -830,6 +863,7 @@ static void plat_shutdown(void)
 {
     ClipCursor(NULL);
     timeEndPeriod(1);
+    if (vr_on) vr_shutdown();
     beam_shutdown();
     remove_joystick();
     mixer_end();
@@ -845,6 +879,7 @@ static void plat_shutdown(void)
 
 void plat_video_begin(void)
 {
+    vr_begin();
     ph_fill = (ph_cur + 1) % PH_FRAMES;
     ph_buf[ph_fill].n = 0;
     ph_buf[ph_fill].used = 1;
@@ -864,6 +899,16 @@ void plat_video_line(float x0, float y0, float x1, float y1, uint32_t rgb, int i
     xform_point(x1, y1, &s->x1, &s->y1);
     s->rgb = rgb;
     s->intensity = intensity < 0 ? 0 : intensity > 255 ? 255 : intensity;
+}
+
+void plat_vr_line(float x0, float y0, float w0, float x1, float y1, float w1, uint32_t rgb, int intensity)
+{
+    vr_stroke s = { x0, y0, x1, y1, w0, w1, 0 };
+    double b = (double)intensity / 255.0 * gamma_gain;
+    if (b > 1.0) b = 1.0;
+    s.rgb = MAKE_RGB((int)(RGB_RED(rgb) * b + 0.5), (int)(RGB_GREEN(rgb) * b + 0.5), (int)(RGB_BLUE(rgb) * b + 0.5));
+    if (s.rgb & 0xFFFFFF) vr_add(&s);
+    plat_video_line(x0, y0, x1, y1, rgb, intensity);       /* the flat picture, until the headset is on */
 }
 
 void plat_video_present(void)
@@ -916,12 +961,15 @@ static int save_shot(const char *path)
         update_beam_width_for((double)shot_w);
         glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT);
+        if (vr_wanted()) vr_test_picture(fbo, shot_w, shot_h, (float)glow_level);
+        else {
         ph_replay();
         beam_set_glow((float)glow_level);
         beam_set_hotspots((float)hot_level);
         beam_set_curve((float)curve_level);
         beam_set_reflection((float)refl_level);
         beam_draw_all(beam_proj);
+        }
         glFinish();
         glPixelStorei(GL_PACK_ALIGNMENT, 1);
         glReadPixels(0, 0, shot_w, shot_h, GL_RGB, GL_UNSIGNED_BYTE, buf);
@@ -1005,6 +1053,7 @@ void plat_input_poll(plat_inputs *in)
     }
     x = yoke_x + key_x;
     y = yoke_y + key_y;
+    const double x0 = x, y0 = y;
 
     /* every controller with a stick counts (yoke, pad, stick): the first
        device Windows lists can be a mouse dock with buttons only */
@@ -1023,6 +1072,32 @@ void plat_input_poll(plat_inputs *in)
             case JB_THUMB_L: in->thumb_l = 1; break;
             default:         in->coin_l = 1; break;
             }
+        }
+    }
+    if (vr_on) {
+        float vx = 0, vy = 0;
+        vr_buttons b;
+        static double pad_at[2];
+        const int pad = pad_moved(pad_at, x - x0, y - y0);
+        const int got = vr_input(abs(mx) + abs(my) > 8 ? 1 : pad ? 2 : 0, &vx, &vy, &b);
+        if (pad && got < 2) { x += 128.0 - yoke_x; y += 128.0 - yoke_y; yoke_x = yoke_y = 128.0; }     /* its stick is sprung: from the middle */
+        if (got) {
+            if (got == 2) {               /* instead of the rest: Virtual Desktop may also pass the same stick on as a pad */
+                x = 128.0 + vx * 127.0;
+                y = 128.0 - vy * 127.0 * (invert_pitch ? -1.0 : 1.0);
+                yoke_x = x; yoke_y = y;   /* the mouse carries on from there */
+            }
+            if (got == 3) {
+                in->point = 1; in->point_x = vx; in->point_y = vy;
+                x = yoke_x = vx * 255 / 250;                                          /* the options menu, and the mouse after it */
+                y = yoke_y = 255 - vy * 255 / 280;
+            }
+            if (b.fire_r) in->fire_r = 1;
+            if (b.fire_l) in->fire_l = 1;
+            if (game_esb) in->thumb_l = in->thumb_l || b.cable || b.thumb;          /* the tow cable: X, and A or B as well: X alone was not enough in the headset */
+            else if (b.thumb || b.cable) in->thumb_r = in->thumb_l = 1;
+            if (b.coin) in->coin_l = 1;
+            if (b.leave) g_quit = 1;
         }
     }
     /* the options menu swallows the triggers while it is open; a coin closes it
@@ -1650,28 +1725,54 @@ static void menu_emit(void)
 
 static int audio_open_ok, audio_peak;
 static unsigned long audio_frames, audio_clipped;
-static FILE *wav_file;                  /* --wav FILE: everything pushed, 16-bit mono */
+static FILE *wav_file;                  /* --wav FILE: everything pushed, 16-bit; stereo for the headset */
 
 static void wav_header(FILE *f, unsigned long frames)
 {
     uint8_t h[44];
-    unsigned long bytes = frames * 2ul, rate = SW_AUDIO_RATE, fmt = 16ul;
+    const unsigned ch = vr_wanted() ? 2 : 1;
+    unsigned long bytes = frames * 2ul * ch, rate = SW_AUDIO_RATE, fmt = 16ul;
     #define PUT32(o, v) do { h[o] = (uint8_t)(v); h[o+1] = (uint8_t)((v) >> 8); h[o+2] = (uint8_t)((v) >> 16); h[o+3] = (uint8_t)((v) >> 24); } while (0)
     memcpy(h, "RIFF", 4); PUT32(4, 36ul + bytes); memcpy(h + 8, "WAVEfmt ", 8);
-    PUT32(16, fmt); h[20] = 1; h[21] = 0; h[22] = 1; h[23] = 0;
-    PUT32(24, rate); PUT32(28, rate * 2ul);
-    h[32] = 2; h[33] = 0; h[34] = 16; h[35] = 0;
+    PUT32(16, fmt); h[20] = 1; h[21] = 0; h[22] = (uint8_t)ch; h[23] = 0;
+    PUT32(24, rate); PUT32(28, rate * 2ul * ch);
+    h[32] = (uint8_t)(2 * ch); h[33] = 0; h[34] = 16; h[35] = 0;
     memcpy(h + 36, "data", 4); PUT32(40, bytes);
     #undef PUT32
     fseek(f, 0, SEEK_SET);
     fwrite(h, 1, sizeof h, f);
 }
 
+/* salle.wav, next to the exe (tools/make_hall_sound.py: 16 bits, stereo, 22050 Hz); without it the hall is silent */
+static void load_hall(void)
+{
+    static short *pcm;
+    char path[MAX_PATH + 16];
+    FILE *f;
+    long size;
+    snprintf(path, sizeof path, "%ssalle.wav", exe_dir);
+    if (pcm || hall_volume <= 0) return;
+    f = fopen(path, "rb");
+    if (!f) { LOG_ERROR("no %s: the arcade is silent", path); return; }
+    fseek(f, 0, SEEK_END);
+    size = (ftell(f) - 44) / 4;
+    if (size > 0 && (pcm = (short *)malloc((size_t)size * 4)) != NULL) {
+        fseek(f, 44, SEEK_SET);
+        size = (long)fread(pcm, 4, (size_t)size, f);
+        if (size > 0) vr_sound_hall(pcm, (int)size, 0.10f * (float)hall_volume / 100);
+    }
+    fclose(f);
+}
+
 int plat_audio_open(int sample_rate)
 {
+    if (vr_wanted()) {
+        vr_sound_init(sample_rate, getenv("RELIEF_CABINE") ? VR_SOUND_CABINET : VR_SOUND_SPACE);
+        if (getenv("RELIEF_CABINE")) load_hall();
+    }
     if (turbo || master_volume <= 0) return -1;
-    if (stream_open(sample_rate, 1) != 0) {
-        LOG_ERROR("audio: stream_open(%d Hz mono) failed; no sound", sample_rate);
+    if (stream_open(sample_rate, vr_wanted() ? 2 : 1) != 0) {
+        LOG_ERROR("audio: stream_open(%d Hz) failed; no sound", sample_rate);
         return -1;
     }
     stream_set_volume(hidden_mode ? 0 : mixer_percent_to_byte(master_volume));
@@ -1681,13 +1782,14 @@ int plat_audio_open(int sample_rate)
 
 void plat_audio_push(const int16_t *pcm, int frames)
 {
+    const int ch = vr_wanted() ? 2 : 1;
     int i;
-    for (i = 0; i < frames; i++) {
+    for (i = 0; i < frames * ch; i++) {
         int v = pcm[i] < 0 ? -(int)pcm[i] : (int)pcm[i];
         if (v > audio_peak) audio_peak = v;
         if (v >= 32767) audio_clipped++;
     }
-    if (wav_file) fwrite(pcm, 2, (size_t)frames, wav_file);
+    if (wav_file) fwrite(pcm, 2 * (size_t)ch, (size_t)frames, wav_file);
     audio_frames += (unsigned long)frames;
     /* stream_push truncates anything over STREAM_BLOCK_FRAMES and drops the
        rest; the pump hands over up to 2048 frames whenever a loop iteration
@@ -1696,10 +1798,27 @@ void plat_audio_push(const int16_t *pcm, int frames)
         while (frames > 0) {
             int n = frames > STREAM_BLOCK_FRAMES ? STREAM_BLOCK_FRAMES : frames;
             stream_push(pcm, n);
-            pcm += n;
+            pcm += n * ch;
             frames -= n;
         }
     }
+}
+
+void plat_vr_place(int src, const float at[3]) { vr_sound_place(src, at); }
+
+void plat_vr_audio(const float *const src[PLAT_VR_SOURCES], int frames)
+{
+    static float ears[2 * 2048];
+    static int16_t pcm[2 * 2048];
+    if (frames > 2048) frames = 2048;
+    vr_sound(src, frames, ears);
+    for (int i = 0; i < frames * 2; i++) pcm[i] = (int16_t)(ears[i] * 32767);
+    plat_audio_push(pcm, frames);
+}
+
+void plat_vr_yoke(int yaw, int pitch)
+{
+    vr_yoke((float)(yaw - 128) / 127, (float)(pitch - 128) / 127);      /* the machine counts up when the grips are pulled back */
 }
 
 void plat_audio_close(void)
@@ -1748,6 +1867,10 @@ void plat_log(const char *text) { LOG_INFO("%s", text); }
 /* main                                                                */
 /* ------------------------------------------------------------------ */
 
+#ifdef TRILOGY
+static const char *menu_test;
+#endif
+
 static int parse_args(void)
 {
     int i;
@@ -1772,6 +1895,9 @@ static int parse_args(void)
             wav_file = fopen(__argv[++i], "wb");
             if (wav_file) wav_header(wav_file, 0);
         }
+#ifdef TRILOGY
+        else if (!strcmp(a, "--menu-test") && i + 1 < __argc) menu_test = __argv[++i];
+#endif
         else if (!strcmp(a, "--turbo")) turbo = 1;
         else if (!strcmp(a, "--hidden")) hidden_mode = 1;
         else if (!strcmp(a, "--test")) test_cli = 1;
@@ -1801,6 +1927,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     unsigned long frames0 = 0;
     (void)hInstance; (void)hPrevInstance; (void)lpCmdLine; (void)iCmdShow;
 
+#ifdef TRILOGY
+    if (__argc == 2 && !strcmp(__argv[1], "--headset")) return vr_headset() ? 0 : 1;     /* the menu asks, see probe_thread */
+#endif
     if (parse_args()) {
         MessageBoxA(NULL,
             "usage: [--rev 1|2] [--romdir DIR] [--test]\n"
@@ -1811,7 +1940,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
         return 2;
     }
 #ifdef TRILOGY
-    if (__argc == 1) return selector_main(hInstance);      /* no game named: the selection page */
+    if (__argc == 1) return selector_main(hInstance, NULL);      /* no game named: the selection page */
+    if (menu_test) return selector_main(hInstance, menu_test);
 #endif
     if (plat_init()) { log_close(); return 1; }
 
@@ -1845,7 +1975,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
         sw_app_get_stats(&st);
 
         while (shots_done < n_shots && (shots[shots_done].by_picture ? st.pictures : st.passes) >= shots[shots_done].pass) {
-            int rc = save_shot(shots[shots_done].path);
+            int rc = (app_frame(now), save_shot(shots[shots_done].path));   /* with smoothing, the smoothed picture */
             LOG_INFO("shot: pass %lu (PHASE $%02X, %d vectors) -> %s %s", st.passes, st.phase, last_nsegs,
                      shots[shots_done].path, rc ? "FAILED" : "ok");
             shots_done++;
@@ -1857,7 +1987,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 
         if (!turbo) {
             if (!hidden_mode) menu_update();
-            if (hWnd && !hidden_mode && (present_pending || present_monitor || menu_active)) present_now();
+            if (menu_active || !app_frame(now))      /* smoothing draws one picture per refresh itself */
+                if (hWnd && !hidden_mode && (present_pending || present_monitor || menu_active)) present_now();
             if (now - stat_t >= 1000.0) {
                 char s[400];
                 double dt = (now - stat_t) / 1000.0;

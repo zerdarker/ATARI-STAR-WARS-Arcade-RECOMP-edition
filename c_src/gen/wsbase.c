@@ -4,6 +4,8 @@
  *
  * BASE STAR(DEATH STAR FRAMEWORK)
  */
+#include "avg.h"
+#include <stdlib.h>
 #include "../sw.h"
 #include "sw_defs.h"
 #include "sw_proto.h"
@@ -595,7 +597,11 @@ l_bsvbot_16:;
     hw_wr16(M_DVD, D);                               /* L867A */
     nz16(D);
     CYC(14);
+    uint16_t relief_dist = rd16(M_XP);
     JSR(bjlnv);                                      /* L867D  DRAW VISIBLE LINE */
+    /* relief essai: no panel lies on the lines in the middle of the floor: stop them at the depth where the
+     * nearness is capped, so that they stay straight */
+    if (abs((int16_t)rd16(M_Y0)) < 0x0400) relief_range((uint16_t)(Y - 4), Y, relief_dist < 1536 ? 1536 : relief_dist);
     D = VGCNTR;                                      /* L8680  RECENTER */
     wr16(Y, D);                                      /* L8683 */
     Y = (uint16_t)(Y + 2);
@@ -944,6 +950,7 @@ void bsvport(void)
         CYC(11);
         RTS;                                         /* L88CF  J AND EXIT */
     }
+    uint16_t relief_dist = D;                        /* relief essai: M_XP of the port */
     D = sub16(D, 0x7000);                            /* L88D0 */
     CYC(7);
     if ((CCZ | (CCN ^ CCV))) {                       /* L88D3  IFLE  ?CLOSE ENUF TO SEE? */
@@ -963,7 +970,11 @@ void bsvport(void)
             JSR(bjgpnt);                             /* L88EE  ELSE USE REGULAR */
         }
         CYC(8);
-        JSR(bjgdrw);                                 /* L88F1  DRAW THE LINES */
+        {
+            uint16_t y0 = Y;
+            JSR(bjgdrw);                             /* L88F1  DRAW THE LINES */
+            relief_range(y0, Y, relief_dist);
+        }
     }
     CYC(5);
     RTS;                                             /* L88F4 */

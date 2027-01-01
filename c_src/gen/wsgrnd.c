@@ -4,6 +4,7 @@
  *
  * GROUND OBJECT STUFF
  */
+#include "avg.h"
 #include "../sw.h"
 #include "sw_defs.h"
 #include "sw_proto.h"
@@ -385,6 +386,7 @@ l_gdview_20:;
 l_gdview_91:;
     CK(0xA3F4);
     /* ;; ENDIF */
+    uint16_t relief_dist = rd16(M_XP);               /* relief essai */
     A = M8(M_XP);                                    /* LA3F4 */
     A = sub8(A, 0x08);                               /* LA3F7  FIRST 1000 AWAY */
     CYC(10);
@@ -397,7 +399,11 @@ l_gdview_91:;
         JSR(bjgpnt);                                 /* LA400  TRANSLATE AND PROJECT GROUND OBJECT'S POINTS */
     }
     CYC(8);
-    JSR(bjgdrw);                                     /* LA403  DRAW THE OBJECT, NEEDS ORIGINAL M.XP,YP,ZP */
+    {
+        uint16_t y0 = Y;
+        JSR(bjgdrw);                                 /* LA403  DRAW THE OBJECT, NEEDS ORIGINAL M.XP,YP,ZP */
+        relief_range(y0, Y, relief_dist);
+    }
     CYC(8);
     JSR(grlzcl);                                     /* LA406  PROCESS LAZAR COLLISION */
     CYC(5);

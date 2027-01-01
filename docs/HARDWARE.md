@@ -16,7 +16,7 @@ choice is stated. The model itself is the header of
 | Main IRQ | every 6,144 CPU cycles = 246.09 Hz (3 kHz / 12) |
 | AVG state clock | master / 8: one state every 8 master ticks |
 | Random generator | master / 4 = 3.024 MHz |
-| TMS5220 sample | every 189 CPU cycles = 8 kHz |
+| TMS5220 sample | every 180 CPU cycles = 8400 Hz |
 
 Atari's source agrees on the IRQ: the handler's game-frame divider is commented
 "12.*4.2MS==>50. MS, 20 PER SECOND", and its every-fourth-interrupt branch

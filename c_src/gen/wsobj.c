@@ -4,6 +4,7 @@
  *
  * OBJECT TABLES AND VECTOR DRAW ROUTINES
  */
+#include "avg.h"
 #include "../sw.h"
 #include "sw_defs.h"
 #include "sw_proto.h"
@@ -99,6 +100,7 @@ l_jadobj_90:;
 void jbjcntr(void)
 {
     CK(0x6761);
+    uint16_t relief_dist = rd16(M_XP);               /* relief essai: the X given to the divider */
     D = hw_rd16(M_QUO);                              /* L6761  AT LEAST 7.5 CYCLES AFTER M.DVD */
     wr16(M_XP, D);                                   /* L6764 */
     A = MS_PERS;                                     /* L6767 */
@@ -116,6 +118,7 @@ void jbjcntr(void)
     wr16(Y, D);                                      /* L677F  X LONG VECTOR */
     Y = (uint16_t)(Y + 2);
     CYC(51);
+    relief_range((uint16_t)(Y - 4), Y, relief_dist);
     RTS;                                             /* L6781 */
 }
 
@@ -126,6 +129,7 @@ void jbjcntr(void)
 void jbjlnv(void)
 {
     CK(0x6782);
+    uint16_t relief_dist = rd16(M_XP);               /* relief essai: the X given to the divider */
     D = hw_rd16(M_QUO);                              /* L6782  AT LEAST 7.5 CYCLES AFTER M.DVD */
     wr16(M_XP, D);                                   /* L6785 */
     A = MS_PERS;                                     /* L6788 */
@@ -146,6 +150,7 @@ void jbjlnv(void)
     D = rd16(M_YP);                                  /* L67A4 */
     wr16(BJ_CX, D);                                  /* L67A7 */
     CYC(71);
+    relief_range((uint16_t)(Y - 4), Y, relief_dist);
     RTS;                                             /* L67A9 */
 }
 
@@ -155,6 +160,7 @@ void jbjlnv(void)
 void jbjlnb(void)
 {
     CK(0x67AA);
+    uint16_t relief_dist = rd16(M_XP);               /* relief essai: the X given to the divider */
     D = hw_rd16(M_QUO);                              /* L67AA  AT LEAST 7.5 CYCLES AFTER M.DVD */
     wr16(M_XP, D);                                   /* L67AD */
     A = MS_PERS;                                     /* L67B0 */
@@ -175,6 +181,7 @@ void jbjlnb(void)
     D = rd16(M_YP);                                  /* L67CC */
     wr16(BJ_CX, D);                                  /* L67CF */
     CYC(71);
+    relief_range((uint16_t)(Y - 4), Y, relief_dist);
     RTS;                                             /* L67D1 */
 }
 
@@ -223,6 +230,7 @@ l_jobjpn_10:;
     D = rd16(M_XP);                                  /* L67F5  X */
     CYC(6);
     hw_wr16(M_DVD, D);                               /* L67F8 */
+    relief_point[((X - BJ_PNT) >> 2) & 63] = D;      /* relief essai: X is the depth */
     nz16(D);
     /* ORCC #0 */                                    /* L67FB  TOTAL OF 7.5 CYCLE DELAY BEFORE READ */
     CYC(9);
@@ -301,6 +309,12 @@ l_jobjdr_20:;
     A |= M8(BJ_BRT);                                 /* L6855 */
     wr16(Y, D);                                      /* L6857 */
     Y = (uint16_t)(Y + 2);
+    relief_tag((uint16_t)(Y - 4), rd16((uint16_t)(Y - 4)), rd16((uint16_t)(Y - 2)),
+               M8(BJ_ID) <= TDS_RTH ? relief_point[((X - BJ_PNT) >> 2) & 63] : 0);   /* relief essai: TIE and Darth only; B is overwritten by now */
+    if (M8(BJ_ID) <= TDS_RTH) {                      /* relief essai: ship 1 to 3, or 15 = a piece blown off; its kind; the line */
+        const unsigned relief_ship = M8(BJ_ID) == TDS_TIE || M8(BJ_ID) == TDS_RTH ? (rd16(S2_PRM) - ALIEN) / AS_IZE + 1 : 15;
+        relief_name[((Y - 4) >> 1) & 0x1fff] = (relief_ship & 15) << 16 | (uint32_t)M8(BJ_ID) << 12 | (uint16_t)(U - rd16(TDRWLN + 2 * M8(BJ_ID)));
+    }
     D = rd16(X);                                     /* L6859 */
     wr16(BJ_CX, D);                                  /* L685B */
     D = rd16((uint16_t)(X + 2));                     /* L685D */
@@ -447,6 +461,8 @@ void jbjgpnt(void)
     D = (uint16_t)(D - rd16(M_XP));                  /* L6951  Xr-(-Xp)=Xr+Xp */
     CYC(19);
     hw_wr16(M_DVD, D);                               /* L6954  START THE DIVIDER */
+    int relief_i = 0;
+    relief_pz[0] = D;                    /* relief essai */
     A = MS_PR2I;                                     /* L6957  PERSPECTIVE MULT 2 INIT */
     CYC(8);
     hw_wr8(M_PCGO, A);                               /* L6959  DOIT */
@@ -464,6 +480,7 @@ void jbjgpnt(void)
         hw_wr8(M_PCGO, B);                           /* L696E  DO SPECIAL PERS */
         CYC(5);
         hw_wr16(M_DVD, X);                           /* L6971  START NEXT 1/X */
+        relief_pz[++relief_i & 63] = X;
         A = dec8(A);                                 /* L6974 */
         CYC(11);
     } while (!(CCZ | (CCN ^ CCV)));                  /* L6975  LEEND   */
@@ -492,6 +509,8 @@ void jbjbclp(void)
     D = (uint16_t)(D - rd16(M_XP));                  /* L699C  Xr-(-Xp)=Xr+Xp */
     CYC(19);
     hw_wr16(M_DVD, D);                               /* L699F  START THE DIVIDER */
+    int relief_i = 0;
+    relief_pz[0] = D;                    /* relief essai */
     A = MS_PR2I;                                     /* L69A2  PERSPECTIVE MULT 2 INIT */
     CYC(8);
     hw_wr8(M_PCGO, A);                               /* L69A4  DOIT */
@@ -517,6 +536,7 @@ void jbjbclp(void)
         hw_wr8(M_PCGO, B);                           /* L69C2  DO SPECIAL PERS */
         CYC(5);
         hw_wr16(M_DVD, X);                           /* L69C5  START NEXT 1/X */
+        relief_pz[++relief_i & 63] = X;
         A = dec8(A);                                 /* L69C8 */
         CYC(11);
     } while (!(CCZ | (CCN ^ CCV)));                  /* L69C9  LEEND   */
@@ -584,6 +604,8 @@ void jbjgclp(void)
     D = (uint16_t)(D - rd16(M_XP));                  /* L6A30  Xr-(-Xp)=Xr+Xp */
     CYC(19);
     hw_wr16(M_DVD, D);                               /* L6A33  START THE DIVIDER */
+    int relief_i = 0;
+    relief_pz[0] = D;                    /* relief essai */
     A = MS_PR2I;                                     /* L6A36  PERSPECTIVE MULT 2 INIT */
     CYC(8);
     hw_wr8(M_PCGO, A);                               /* L6A38  DOIT */
@@ -609,6 +631,7 @@ void jbjgclp(void)
         hw_wr8(M_PCGO, B);                           /* L6A56  DO SPECIAL PERS */
         CYC(5);
         hw_wr16(M_DVD, X);                           /* L6A59  START NEXT 1/X */
+        relief_pz[++relief_i & 63] = X;
         A = dec8(A);                                 /* L6A5C */
         CYC(11);
     } while (!(CCZ | (CCN ^ CCV)));                  /* L6A5D  LEEND   */

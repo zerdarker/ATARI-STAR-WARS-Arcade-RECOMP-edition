@@ -33,6 +33,9 @@ extern "C" {
 void plat_video_begin(void);
 void plat_video_line(float x0, float y0, float x1, float y1, uint32_t rgb, int intensity);
 void plat_video_present(void);
+#define PLAT_VR_NEAREST 5.0f      /* the highest nearness drawn, 0.5 m from the eyes: at 3, the sight on a near wall sat outside the trench */
+/* native VR: one stroke with the nearness (3072 / distance) of both ends */
+void plat_vr_line(float x0, float y0, float w0, float x1, float y1, float w1, uint32_t rgb, int intensity);
 
 /* ---- input ------------------------------------------------------------
  * pitch, yaw: the flight yoke through the A-to-D converter, 0..255, $80 at
@@ -44,6 +47,8 @@ typedef struct {
     uint8_t coin_l, coin_r, coin_aux, slam;
     uint8_t test, diag, snd_test;
     uint8_t quit;
+    uint8_t point;              /* 1: the sight goes to point_x, point_y (the picture's units) instead of pitch, yaw */
+    float point_x, point_y;
 } plat_inputs;
 void plat_input_poll(plat_inputs *in);
 
@@ -55,6 +60,10 @@ uint8_t plat_dsw1(void);
 #define SW_AUDIO_RATE 44100
 int  plat_audio_open(int sample_rate);          /* 0 = ok */
 void plat_audio_push(const int16_t *pcm, int frames);
+#define PLAT_VR_SOURCES 11              /* the effects' two POKEYs, channel by channel, the music's two, the speech */
+void plat_vr_audio(const float *const src[PLAT_VR_SOURCES], int frames);       /* the headset: -1..1, each at its own place */
+void plat_vr_place(int src, const float at[3]);                 /* from now on that one is there: metres right, up, ahead of the head; NULL: at its usual place */
+void plat_vr_yoke(int yaw, int pitch);                          /* the cabinet's yoke follows the converter's values */
 void plat_audio_close(void);
 
 /* ---- time, storage, status ----------------------------------------------- */
@@ -85,6 +94,7 @@ typedef struct {
 
 int  sw_app_init(const sw_app_opts *o);         /* 0 = ok; power-on done */
 void sw_app_run(double now_ms);                 /* run the machine up to the wall clock */
+int  sw_app_frame(double now_ms);               /* smoothing: draw this refresh; 0 = off */
 void sw_app_exit(void);
 void sw_app_get_stats(sw_app_stats *s);
 const char *sw_app_error(void);

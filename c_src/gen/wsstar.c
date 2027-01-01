@@ -4,14 +4,18 @@
  *
  * STAR GENERATORS
  */
+#include "avg.h"
 #include "../sw.h"
 #include "sw_defs.h"
 #include "sw_proto.h"
 
 /* JVWSTAR ($7D9A, bank 1)
  */
+static uint16_t relief_star[128];               /* relief essai */
+
 void jvwstar(void)
 {
+    uint16_t star_x = 0;
     CK(0x7D9A);
     D = rd16(ST_UX);                                 /* L7D9A  STARS RELATIVE MOVEMENT */
     wr16(MS_TX+M_U1, D);                             /* L7D9C */
@@ -50,6 +54,7 @@ l_jvwsta_10:;
     CYC(15);
     JSR(mgowt);                                      /* L7DD7 */
     D = rd16(M_XP);                                  /* L7DDA  X */
+    star_x = D;                                      /* relief essai */
     CYC(16 + (((int16_t)D <= (int16_t)0x0100) ? 1 : 0));
     if ((int16_t)D <= (int16_t)0x0100) goto l_jvwsta_90; /* L7DE1  B ?TOO CLOSE OR IN BACK? THEN NEW STAR */
     CYC(10 + ((D > 0x0FFF) ? 1 : 0));
@@ -98,6 +103,7 @@ l_jvwsta_73:;
     wr16(X, U);                                      /* L7E2F  TAIL POINTS TO LAST (OR ONLY)ENTRY */
     D = 0x0000;                                      /* L7E31 */
     wr16(U, D);                                      /* L7E34  LAST ENTRY HAS ZERO POINTER */
+    relief_star[((U - ST_PNT) / STS_IZP) & 127] = star_x;
     D = rd16(M_ZP);                                  /* L7E36 */
     D = (uint16_t)(D - rd16((uint16_t)(X + STS_QCY))); /* L7E39  GET RELATIVE OFFSET */
     A &= 0x1F;                                       /* L7E3B */
@@ -159,6 +165,7 @@ l_jvwsta_120:;
     D = rd16(VGSTAR);                                /* L7E87 */
     wr16(Y, D);                                      /* L7E8A  DRAW STAR SHAPE */
     Y = (uint16_t)(Y + 2);
+    relief_range((uint16_t)(Y - 6), Y, 0x7FFF);   /* space stars: the far background, behind the Death Star */
     U = rd16(U);                                     /* L7E8C  POINTER TO NEXT STAR */
     CYC(50);
     if (U != 0) goto l_jvwsta_120;                   /* L7E8E  B LOOP IF MORE STARS */
@@ -186,6 +193,7 @@ l_jvwsta_160:;
  */
 void jvwstrg(void)
 {
+    uint16_t star_x = 0;
     CK(0x7EAF);
     X = ST_QU;                                       /* L7EAF */
     D = 0x0000;                                      /* L7EB2 */
@@ -217,6 +225,7 @@ l_jvwstr_10:;
     CYC(15);
     JSR(mgowt);                                      /* L7EDA */
     D = rd16(M_XP);                                  /* L7EDD  X */
+    star_x = D;                                      /* relief essai */
     CYC(16 + (((int16_t)D <= (int16_t)0x0100) ? 1 : 0));
     if ((int16_t)D <= (int16_t)0x0100) goto l_jvwstr_90; /* L7EE4  B ?TOO CLOSE OR IN BACK? THEN NEW STAR */
     hw_wr16(M_DVD, D);                               /* L7EE8 */
@@ -263,6 +272,7 @@ l_jvwstr_73:;
     wr16(X, U);                                      /* L7F2A  TAIL POINTS TO LAST (OR ONLY)ENTRY */
     D = 0x0000;                                      /* L7F2C */
     wr16(U, D);                                      /* L7F2F  LAST ENTRY HAS ZERO POINTER */
+    relief_star[((U - ST_PNT) / STS_IZP) & 127] = star_x;
     D = rd16(M_ZP);                                  /* L7F31 */
     D = (uint16_t)(D - rd16((uint16_t)(X + STS_QCY))); /* L7F34  GET RELATIVE OFFSET */
     A &= 0x1F;                                       /* L7F36 */
@@ -325,6 +335,7 @@ l_jvwstr_120:;
     D = rd16(VGSTAR);                                /* L7F84 */
     wr16(Y, D);                                      /* L7F87  DRAW STAR SHAPE */
     Y = (uint16_t)(Y + 2);
+    relief_range((uint16_t)(Y - 6), Y, relief_star[((U - ST_PNT) / STS_IZP) & 127]);
     U = rd16(U);                                     /* L7F89  POINTER TO NEXT STAR */
     CYC(50);
     if (U != 0) goto l_jvwstr_120;                   /* L7F8B  B LOOP IF MORE STARS */

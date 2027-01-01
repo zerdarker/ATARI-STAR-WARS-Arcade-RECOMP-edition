@@ -4,6 +4,7 @@
  *
  * GUNS AS SHOOTING OBJECTSWSMAIN GAME PLAY
  */
+#include "avg.h"
 #include "../sw.h"
 #include "sw_defs.h"
 #include "sw_proto.h"
@@ -1197,7 +1198,11 @@ l_vwgun_40:;
 l_vwgun_50:;
     CK(0xAC22);
     CYC(8);
-    JSR(gn1drw);                                     /* LAC22  DRAW GUN TYPE 2 */
+    {
+        uint16_t y0 = Y;                             /* relief essai: fireball */
+        JSR(gn1drw);                                 /* LAC22  DRAW GUN TYPE 2 */
+        relief_range(y0, Y, rd16(M_XT));
+    }
     CYC(3);
     goto l_vwgun_95;                                 /* LAC25 */
 l_vwgun_90:;
@@ -1657,6 +1662,7 @@ l_ptvw_20:;
                 D = VGCNTR;                          /* LAE5A */
                 wr16(Y, D);                          /* LAE5D */
                 Y = (uint16_t)(Y + 2);
+                relief_range((uint16_t)(Y - 18), Y, rd16(M_XT));   /* relief essai: torpedo, 9 words */
                 CYC(51);
             }
         }

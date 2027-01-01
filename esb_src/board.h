@@ -23,7 +23,7 @@ namespace esb {
 
 #define SW_IRQ_CYCLES   6144u            /* 3 kHz / 12 at 1.512 MHz */
 #define SW_WD_CYCLES    (32u * 6144u)    /* WTCHDG: "EVERY 8*4 IRQS" */
-#define SW_TMS_CYCLES   189u             /* one 8 kHz speech sample */
+#define SW_TMS_CYCLES   180u             /* one speech sample: 8400 Hz, the board clocks the chip at 672 kHz and not 640 */
 
 enum { SW_MAIN = 0, SW_SOUND = 1 };
 enum { SW_RST_POWERON, SW_RST_WATCHDOG, SW_RST_SCRIPT, SW_RST_KINDS };
@@ -101,7 +101,7 @@ typedef struct {
     void (*snd_mem_hook)(unsigned addr, int write);
     void (*snd_step_hook)(int irq_next);
     /* ... for a host that makes the sound: every POKEY register write, and
-     * every sample of the speech chip (8 kHz, one per SW_TMS_CYCLES) */
+     * every sample of the speech chip (8400 Hz, one per SW_TMS_CYCLES) */
     void (*pokey_hook)(int chip, int reg, uint8_t data);
     void (*tms_hook)(short sample);
     /* What drives the hardware - the 6809 cores (board.cpp) or the C port

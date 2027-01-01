@@ -4,6 +4,7 @@
  *
  * EXPLODE
  */
+#include "avg.h"
 #include "../sw.h"
 #include "sw_defs.h"
 #include "sw_proto.h"
@@ -613,6 +614,7 @@ void vwxpl2(void)
         CYC(19);
         sw_swi(0xBA81);                              /* LBA81  REPLACE WITH TYPE 1 */
     }
+    uint16_t relief_y0 = Y;                          /* relief essai */
     U = TVW;                                         /* LBA82 */
     B = asl8(B);                                     /* LBA85  WORD POINTER */
     CYC(16);
@@ -624,6 +626,7 @@ void vwxpl2(void)
     JSR(objpnt);                                     /* LBA8B  THEN GET THE POINTS */
     CYC(8);
     JSR(objdrw);                                     /* LBA8E  AND DRAW IT */
+    relief_range(relief_y0, Y, rd16(M_XT));
     D = VGSCAL;                                      /* LBA91 */
     wr16(Y, D);                                      /* LBA94 */
     Y = (uint16_t)(Y + 2);

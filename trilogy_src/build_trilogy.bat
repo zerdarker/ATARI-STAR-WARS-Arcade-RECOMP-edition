@@ -32,8 +32,10 @@ cl %CF% /W3 /std:c++17 /EHsc /Iesb_src /Iesb_src\cpu /Ic_src /c esb_src\cpu\cpu_
 rem ---- the selection page and the platform layer ----
 cl %CF% /W3 /std:c11 /DUNICODE /D_UNICODE /I%FW% /c selector_src\selector.c /Fo%O%\sel\ || exit /b 1
 echo === AtariStarWarsArcadeRE.exe
-cl %CF% /W4 /std:c11 /DUNICODE /D_UNICODE /Ic_src /Fo%O%\ %FW%\plat_win.c ^
+cl %CF% /W4 /std:c11 /DUNICODE /D_UNICODE /Ic_src /Fo%O%\ %FW%\plat_win.c %FW%\vr.c %FW%\vr_sound.c ^
    %O%\fw\*.obj %O%\chips\*.obj %O%\gen\*.obj %O%\gen_snd\*.obj %O%\sw\*.obj %O%\esb\*.obj %O%\sel\*.obj ^
    /Fe:trilogy_src\AtariStarWarsArcadeRE.exe ^
    /link /SUBSYSTEM:WINDOWS user32.lib gdi32.lib winmm.lib ole32.lib dwmapi.lib opengl32.lib shell32.lib winhttp.lib || exit /b 1
+rem VR needs these four beside the exe; they come from the release zip
+for %%f in (openxr_loader.dll cabine.bin salle.wav ecrans.bin) do if exist c_src\%%f copy /y c_src\%%f trilogy_src\ >nul
 echo TRILOGY BUILD OK

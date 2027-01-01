@@ -9,6 +9,10 @@
  * Files next to the exe: selection.ini, selection.log, logos\gameN.vec.
  * Picks with arrows / mouse / stick, plays with Enter / click / any button,
  * comes back here when the game quits; Esc leaves.
+ *
+ * VR MODE opens the choice of the game in VR, then how to play it, both drawn as
+ * the inside of the cabinet: the game on its screen, or all around.  A choice starts Virtual Desktop on this
+ * PC if it is not running, waits for the headset and starts the game in it.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -24,7 +28,9 @@
 #include "colordefs.h"
 #include <mmsystem.h>
 #include <winhttp.h>
+#include <tlhelp32.h>
 #include "miniz.h"
+#include "cabinet_lines.h"
 #pragma comment(lib, "winmm.lib")
 
 #define PIC_HH 300.0f
@@ -153,12 +159,13 @@ typedef struct {
 static game games[2];
 static char exe_dir[MAX_PATH];
 
-/* Run exe from its own folder; wait_ms: 0 = do not wait, INFINITE = until it quits. */
+/* Run exe from its own folder; wait_ms: 0 = do not wait, INFINITE = until it quits. Returns its exit code. */
 static int run_game(const char *exe, const char *args, DWORD wait_ms)
 {
     char cmd[2 * MAX_PATH + 128], dir[MAX_PATH], *slash;
     STARTUPINFOA si;
     PROCESS_INFORMATION pi;
+    DWORD code = 0;
     snprintf(dir, sizeof dir, "%s", exe);
     slash = strrchr(dir, '\\');
     if (slash) *slash = '\0';
@@ -171,9 +178,10 @@ static int run_game(const char *exe, const char *args, DWORD wait_ms)
     }
     if (wait_ms && WaitForSingleObject(pi.hProcess, wait_ms) == WAIT_TIMEOUT)
         TerminateProcess(pi.hProcess, 1);
+    if (wait_ms) { WaitForSingleObject(pi.hProcess, 2000); GetExitCodeProcess(pi.hProcess, &code); }
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
-    return 0;
+    return (int)code;
 }
 
 /* The title strokes of an attract picture: blue or cyan, below the score line. */
@@ -195,7 +203,8 @@ static void load_logo(game *g)
     if (!f) { LOG_ERROR("no logo for %s (%s)", g->title, g->logo); return; }
     while (fgets(line, sizeof line, f)) {
         if (sscanf(line, "%f %f %f %f %x %d", &x0, &y0, &x1, &y1, &rgb, &z) != 6) continue;
-        if ((rgb != 0xFF0000 && rgb != 0xFFFF00) || y0 > 200.0f || y1 > 200.0f) continue;   /* blue, cyan */
+        if ((rgb != 0xFF0000 && rgb != 0xFFFF00) || y0 > 200.0f || y1 > 200.0f
+            || (x0 == x1 && y0 == y1)) continue;       /* blue, cyan; the dots are stars */
         if (g->n == cap) {
             lseg *p = (lseg *)realloc(g->seg, sizeof(lseg) * (size_t)(cap = cap ? cap * 2 : 256));
             if (!p) break;
@@ -215,11 +224,13 @@ static void load_logo(game *g)
     LOG_INFO("%s: %d logo strokes", g->title, g->n);
 }
 
-/* The attract-mode theme of Star Wars, recorded from the game on first run.
- * The game plays it only every ~6.7 minutes (MUSTIM, $4B34, against TIMER+2)
- * and never on the first attract cycle; the script pokes MUSTIM so it plays
- * at once, and the music is cut from the recording (12.8 s, no effects). */
-static char music_path[MAX_PATH];
+/* The music of each game's VR menu, recorded from the game itself on first run: the script sends the
+ * sound board the tunes. Star Wars: what a new game plays in a row, $24 (main theme), $25 (theme, type B),
+ * $1E (descent to the Death Star); the attract mode's own is the cantina band. Empire: $2B, the imperial march. */
+static const struct { const char *file, *game, *script; int passes, least, rest; } tunes[2] = {
+    { "opening-vr", "starwars", "80 poke 0x4400 0x24\n300 poke 0x4400 0x25\n520 poke 0x4400 0x1E\n", 750, 20, 150 },
+    { "march-vr", "esb", "390 poke 0x4400 0x00\n400 poke 0x4400 0x2B\n", 1950, 40, 3000 } };    /* rest: the longest silence kept, ms: the march has its own */
+static char music_path[2][MAX_PATH];
 
 static void put_le(FILE *f, unsigned v, int n) { while (n--) { fputc((int)(v & 0xFF), f); v >>= 8; } }
 
@@ -235,25 +246,28 @@ static void write_wav(const char *path, const short *pcm, size_t n)
     fclose(f);
 }
 
-static void prepare_music(const char *starwars_exe)
+static void prepare_music(int g)
 {
     char raw[MAX_PATH], script[MAX_PATH], args[3 * MAX_PATH];
     FILE *f;
     long size;
     short *pcm;
-    size_t n, a, b, k;
+    size_t n, a, b, k, quiet = 0;
+    const size_t rest = (size_t)tunes[g].rest * 441 / 10;
+    int peak = 1;
+    float low = 0;
 
-    snprintf(music_path, sizeof music_path, "%slogos\\theme.wav", exe_dir);
-    if (GetFileAttributesA(music_path) != INVALID_FILE_ATTRIBUTES) return;
+    snprintf(music_path[g], sizeof music_path[g], "%slogos\\%s.wav", exe_dir, tunes[g].file);
+    if (GetFileAttributesA(music_path[g]) != INVALID_FILE_ATTRIBUTES) return;
     snprintf(raw, sizeof raw, "%slogos\\attract.wav", exe_dir);
     snprintf(script, sizeof script, "%slogos\\theme.txt", exe_dir);
     f = fopen(script, "w");
     if (!f) return;
-    fputs("20 poke 0x4B34 0x55\n", f);
+    fputs(tunes[g].script, f);
     fclose(f);
-    snprintf(args, sizeof args, "--game starwars --turbo --hidden --no-nvram --script \"%s\" --wav \"%s\" --passes 700", script, raw);
-    LOG_INFO("recording the Star Wars theme: %s %s", starwars_exe, args);
-    run_game(starwars_exe, args, 120000);
+    snprintf(args, sizeof args, "--game %s --turbo --hidden --no-nvram --script \"%s\" --wav \"%s\" --passes %d", tunes[g].game, script, raw, tunes[g].passes);
+    LOG_INFO("recording the menu music: %s", args);
+    run_game(games[g].exe, args, 120000);
     DeleteFileA(script);
 
     f = fopen(raw, "rb");
@@ -267,23 +281,44 @@ static void prepare_music(const char *starwars_exe)
     DeleteFileA(raw);
     if (!pcm) return;
     for (a = 0; a < n && abs(pcm[a]) <= 300; a++) {}
-    for (b = n; b > a && abs(pcm[b - 1]) <= 300; b--) {}
-    if (b - a < 44100) { LOG_ERROR("the theme was not in the recording"); free(pcm); return; }
-    b = b + 44100 / 2 < n ? b + 44100 / 2 : n;                 /* the last note's tail */
-    memmove(pcm, pcm + a, (b - a) * 2);
-    n = b - a;
-    for (k = 0; k < 44100 * 5 / 2; k++) pcm[n++] = 0;         /* a breath between two loops */
-    write_wav(music_path, pcm, n);
+    for (b = 0, k = a; k < n; k++) {                           /* the waits between the parts go */
+        if (abs(pcm[k]) > 300 && quiet > rest && b < rest + 44100 * 3) b = 0;    /* that was the power-on noise */
+        quiet = abs(pcm[k]) > 300 ? 0 : quiet + 1;
+        if (quiet <= rest) pcm[b++] = pcm[k];
+    }
+    b -= quiet < rest ? quiet : rest;
+    if (b < (size_t)(44100 * tunes[g].least)) { LOG_ERROR("the theme was not in the recording"); free(pcm); return; }
+    n = b;
+    for (k = 0; k < n; k++) {                                  /* more bass: 1.5 times what lies below 120 Hz, added */
+        low += ((float)pcm[k] - low) * 0.017f;
+        pcm[k] = (short)(((float)pcm[k] + 1.5f * low) * 0.4f);
+        if (abs(pcm[k]) > peak) peak = abs(pcm[k]);
+    }
+    for (k = 0; k < n; k++) pcm[k] = (short)(pcm[k] * 6500 / peak);
+    for (k = 0; k < 44100; k++) pcm[n++] = 0;                 /* a breath between two loops */
+    write_wav(music_path[g], pcm, n);
     free(pcm);
-    LOG_INFO("Star Wars theme: %.1f s", (double)n / 44100.0);
+    LOG_INFO("menu music: %.1f s", (double)n / 44100.0);
 }
 
-static int music_on;
+static int music_on, music_wanted = -1;      /* the game whose music has to wait for its recording, -1 = none */
+static volatile LONG music_ready[2];
 
-static void music(int play)
+static DWORD WINAPI music_thread(LPVOID unused)
 {
-    if (!music_on) return;
-    if (play) PlaySoundA(music_path, NULL, SND_FILENAME | SND_ASYNC | SND_LOOP | SND_NODEFAULT);
+    (void)unused;
+    for (int g = 0; g < 2; g++) {
+        prepare_music(g);
+        InterlockedExchange(&music_ready[g], GetFileAttributesA(music_path[g]) != INVALID_FILE_ATTRIBUTES);
+    }
+    return 0;
+}
+
+static void music(int g)                 /* -1 = silence */
+{
+    music_wanted = g >= 0 && !music_ready[g] ? g : -1;        /* still being recorded: starts when it is there */
+    if (!music_on || music_wanted >= 0) return;
+    if (g >= 0) PlaySoundA(music_path[g], NULL, SND_FILENAME | SND_ASYNC | SND_LOOP | SND_NODEFAULT);
     else PlaySoundA(NULL, NULL, 0);
 }
 
@@ -314,7 +349,7 @@ static void load_games(void)
 }
 
 /* ---- GitHub page and update ---- */
-#define TRILOGY_VERSION "1.15"
+#define TRILOGY_VERSION "2.0"
 #ifndef REPO
 #define REPO            "zerdarker/ATARI-STAR-WARS-Arcade-RECOMP-edition"
 #endif
@@ -428,6 +463,40 @@ static DWORD WINAPI check_thread(LPVOID unused)
  * place of this one (the caller restarts).  ROMs, settings and scores are
  * untouched.  shortcut: trusts GitHub over HTTPS, no signature check; sign the
  * exe to do better. */
+/* What VR needs beside the exe. An update from 1.15 or older only replaces the exe: UPDATE then fetches these. */
+static const char *const vr_files[] = { "openxr_loader.dll", "cabine.bin", "ecrans.bin", "salle.wav" };
+enum { N_VR_FILES = sizeof vr_files / sizeof *vr_files };
+static int vr_missing;
+
+static int look_for_vr_files(void)
+{
+    vr_missing = 0;
+    for (int i = 0; i < N_VR_FILES; i++) vr_missing |= GetFileAttributesA(vr_files[i]) == INVALID_FILE_ATTRIBUTES;
+    return vr_missing;
+}
+
+/* the VR files of a release's zip, each swapped in whole; 0 = ok */
+static int unpack_vr_files(mz_zip_archive *z)
+{
+    int bad = 0;
+    for (mz_uint i = 0; i < mz_zip_reader_get_num_files(z); i++) {
+        char name[512], part[64];
+        mz_zip_reader_get_filename(z, i, name, sizeof name);
+        const char *base = strrchr(name, '/');
+        base = base ? base + 1 : name;
+        for (int k = 0; k < N_VR_FILES; k++) {
+            if (_stricmp(base, vr_files[k])) continue;
+            snprintf(part, sizeof part, "%s.new", vr_files[k]);
+            if (!mz_zip_reader_extract_to_file(z, i, part, 0) || !MoveFileExA(part, vr_files[k], MOVEFILE_REPLACE_EXISTING)) {
+                LOG_ERROR("update: %s could not be written", vr_files[k]);
+                DeleteFileA(part);
+                bad = 1;
+            }
+        }
+    }
+    return look_for_vr_files() || bad;
+}
+
 static int update(void)
 {
     char *zipdata = NULL, tag[32], url[1024], self[MAX_PATH], old[MAX_PATH + 8], newp[MAX_PATH + 8];
@@ -435,13 +504,14 @@ static int update(void)
     mz_zip_archive z;
     void *exe = NULL;
     mz_uint i;
-    int ok = 0;
+    int ok = 0, vr_bad = 1;
 
     if (latest_release(tag, url)) {
         snprintf(status_msg, sizeof status_msg, "UPDATE CHECK FAILED");
         return 0;
     }
-    if (!newer(tag, TRILOGY_VERSION)) {
+    const int new_exe = newer(tag, TRILOGY_VERSION);
+    if (!new_exe && !look_for_vr_files()) {
         snprintf(status_msg, sizeof status_msg, "UP TO DATE - V" TRILOGY_VERSION);
         return 0;
     }
@@ -458,9 +528,15 @@ static int update(void)
                 (k >= 19 && !_stricmp(name + k - 19, "StarWarsTrilogy.exe")))   /* its name up to v1.4 */
                 exe = mz_zip_reader_extract_to_heap(&z, i, &n, 0);
         }
+        vr_bad = unpack_vr_files(&z);
         mz_zip_reader_end(&z);
     }
     free(zipdata);
+    if (!new_exe) {
+        mz_free(exe);
+        snprintf(status_msg, sizeof status_msg, vr_bad ? "UPDATE FAILED" : "VR IS READY");
+        return 0;
+    }
     GetModuleFileNameA(NULL, self, sizeof self);
     snprintf(old, sizeof old, "%s.old", self);
     snprintf(newp, sizeof newp, "%s.new", self);
@@ -483,110 +559,482 @@ static int update(void)
     return 1;
 }
 
+/* ---- the pages ---- */
+enum { PAGE_GAMES, PAGE_VRGAMES, PAGE_VR };
+enum { S_VR = 2, S_GITHUB = 3, S_UPDATE = 4, S_BACK = 2 };        /* what sel means after the two games / the two VR games or modes */
+static int   page, sel, last_game, last_vr;
+static int   vr_failed;                        /* the game could not start in the headset */
+static int   waiting;                          /* the VR mode chosen + 1, while the headset is not there */
+static float warp;                             /* the jump between two pages, 1 to 0 */
+static volatile LONG headset = -1;             /* 1 = there, 0 = not, -1 = not asked yet */
+static float mouse_x, mouse_y, mouse_shown;    /* the pointer, in picture units, and how long it still shows */
+
+/* RELIEF_CABINE puts the flat picture on the cabinet's screen (cabine.bin) */
+static const struct { const char *label, *about; int cabinet; } vr_modes[2] = {
+    { "SCREEN 2D", "SIT IN THE ARCADE MACHINE AND PLAY ON ITS SCREEN", 1 },
+    { "FULL VR", "NO MACHINE AND NO SCREEN - THE BATTLE IS ALL AROUND YOU", 0 },
+};
+
+static int vr_game;                            /* the game PAGE_VR is about */
+
+typedef struct { float x, y, w, h; } zone;
+static const zone zones[3][5] = {
+    { { -215, 98, 400, 220 }, { 215, 98, 400, 220 }, { 0, -112, 900, 150 }, { -170, -226, 300, 32 }, { 170, -226, 300, 32 } },
+    { { -234, 14, 440, 270 }, { 234, 14, 440, 270 }, { 0, -258, 150, 28 }, { 0 }, { 0 } },
+    { { -235, -136, 260, 38 }, { 245, -136, 260, 38 }, { 0, -258, 150, 28 }, { 0 }, { 0 } },
+};
+
+static int zone_at(float x, float y)
+{
+    if (page == PAGE_VR && y > -116 && y < 160 && fabsf(x) < 470) return x > 0;       /* the drawings count too */
+    for (int i = 0; i < 5; i++) {
+        const zone *z = &zones[page][i];
+        if (fabsf(x - z->x) < z->w * 0.5f && fabsf(y - z->y) < z->h * 0.5f) return i;
+    }
+    return -1;
+}
+
 /* ---- drawing ---- */
-#define N_STARS 120
+#define N_STARS 150
 static float star_x[N_STARS], star_y[N_STARS], star_z[N_STARS];
+
+#define C_RED    MAKE_RGB(255, 40, 40)
+#define C_GREEN  MAKE_RGB(40, 255, 60)
+#define C_YELLOW MAKE_RGB(255, 230, 50)
+#define C_BLUE   MAKE_RGB(40, 60, 255)
+#define C_CYAN   MAKE_RGB(40, 220, 255)
+#define C_WHITE  MAKE_RGB(255, 255, 255)
+#define C_ORANGE MAKE_RGB(255, 110, 20)
+#define C_DIM    MAKE_RGB(190, 50, 50)
+#define C_STEEL  MAKE_RGB(110, 122, 165)       /* the cabinet's black plastic */
 
 static float frand(void) { return (float)rand() / (float)RAND_MAX; }
 
+static rgb_t dim(rgb_t c, float k)
+{
+    k = k < 0.0f ? 0.0f : k > 1.0f ? 1.0f : k;
+    return MAKE_RGB((int)(RGB_RED(c) * k), (int)(RGB_GREEN(c) * k), (int)(RGB_BLUE(c) * k));
+}
+
+static void ray(float x0, float y0, float x1, float y1, rgb_t c, float k, float w)     /* w: width in picture units */
+{
+    if (k > 0.02f) beam_add_line_w(x0, y0, x1, y1, 0xFF, dim(c, k), w * 0.5f);
+}
+
+static void shape(const float (*p)[2], int n, int shut, float mx, rgb_t c, float k, float w)      /* mx = -1: mirrored */
+{
+    for (int i = shut ? 0 : 1; i < n; i++) {
+        const float *a = p[i ? i - 1 : n - 1], *b = p[i];
+        ray(a[0] * mx, a[1], b[0] * mx, b[1], c, k, w);
+    }
+}
+
+static void cut_box(const zone *z, float grow, float e, rgb_t c, float k, float w)
+{
+    const float a = z->w * 0.5f + grow, b = z->h * 0.5f + grow, x = z->x, y = z->y;
+    const float p[8][2] = { { x - a + e, y - b }, { x + a - e, y - b }, { x + a, y - b + e }, { x + a, y + b - e },
+                            { x + a - e, y + b }, { x - a + e, y + b }, { x - a, y + b - e }, { x - a, y - b + e } };
+    shape(p, 8, 1, 1.0f, c, k, w);
+}
+
 static void stars(float dt)
 {
+    const float jump = warp > 0.0f ? 1.0f - fabsf(warp - 0.5f) * 2.0f : 0.0f;
     for (int i = 0; i < N_STARS; i++) {
-        float sx, sy, br;
-        star_z[i] -= dt * 0.25f;
+        float sx, sy, z2;
+        star_z[i] -= dt * (0.25f + 2.2f * jump);
         if (star_z[i] <= 0.05f) { star_x[i] = frand() * 2.0f - 1.0f; star_y[i] = frand() * 2.0f - 1.0f; star_z[i] = 1.0f; }
         sx = star_x[i] / star_z[i] * 300.0f;
         sy = star_y[i] / star_z[i] * 300.0f;
         if (fabsf(sx) > PIC_HW || fabsf(sy) > PIC_HH) { star_z[i] = 0.0f; continue; }
-        br = 1.0f - star_z[i];
-        beam_add_line(sx, sy, sx + 0.5f, sy, 0xFF, MAKE_RGB((int)(255 * br), (int)(255 * br), (int)(255 * br)));
+        z2 = star_z[i] + 0.004f + 0.3f * jump;
+        ray(sx, sy, star_x[i] / z2 * 300.0f, star_y[i] / z2 * 300.0f, jump > 0.1f ? MAKE_RGB(150, 180, 255) : C_WHITE, 1.0f - star_z[i] * 0.85f, 1.4f);
     }
 }
 
-static void frame_box(float x0, float y0, float x1, float y1, rgb_t col)
+/* letters with depth: their sides run back towards (vx, vy), like the STAR WARS title */
+static void big_text(float cx, float y, float sc, const char *s, float vx, float vy, float depth, rgb_t front, rgb_t side, float k)
 {
-    beam_add_line(x0, y0, x1, y0, 0xFF, col);
-    beam_add_line(x1, y0, x1, y1, 0xFF, col);
-    beam_add_line(x1, y1, x0, y1, 0xFF, col);
-    beam_add_line(x0, y1, x0, y0, 0xFF, col);
-}
-
-static rgb_t dim(rgb_t c, float k)
-{
-    return MAKE_RGB((int)(RGB_RED(c) * k), (int)(RGB_GREEN(c) * k), (int)(RGB_BLUE(c) * k));
-}
-
-static void button(float cx, float y, const char *label, int on, float pulse, int alert, double t)
-{
-    const float w = 300.0f, h = 34.0f;
-    rgb_t c = on ? MAKE_RGB((int)(255 * pulse), (int)(230 * pulse), (int)(50 * pulse)) : MAKE_RGB(40, 60, 200);
-    if (alert)                                            /* a new version: blink red / yellow */
-        c = ((int)(t * 3.0) & 1) ? MAKE_RGB(255, 40, 40) : MAKE_RGB(255, 230, 50);
-    frame_box(cx - w * 0.5f, y - h * 0.5f, cx + w * 0.5f, y + h * 0.5f, c);
-    if (alert) frame_box(cx - w * 0.5f - 6.0f, y - h * 0.5f - 6.0f, cx + w * 0.5f + 6.0f, y + h * 0.5f + 6.0f, c);
-    vfont_center(cx, y - 7.0f, 2.4f, on || alert ? c : MAKE_RGB(40, 200, 60), label);
-}
-
-static void draw(int sel, double t, float dt)
-{
-    const rgb_t C_TITLE = MAKE_RGB(255, 40, 40), C_TEXT = MAKE_RGB(40, 255, 60);
-    const rgb_t C_SEL = MAKE_RGB(255, 230, 50), C_BOX = MAKE_RGB(40, 60, 255), C_DIM = MAKE_RGB(170, 40, 40);
-    const float bw = 470.0f, bh = 320.0f, by = -10.0f;       /* box width/height, box centre y */
-    float pulse = 0.75f + 0.25f * (float)sin(t * 5.0);
-    int i;
-
-    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-    glClear(GL_COLOR_BUFFER_BIT);
-    beam_clear();
-    stars(dt);
-    vfont_center(0.0f, 228.0f, 7.0f, C_TITLE, "SELECT GAME");
-    for (i = 0; i < 2; i++) {
-        const game *g = &games[i];
-        float cx = (i == 0 ? -1.0f : 1.0f) * (bw * 0.5f + 20.0f);
-        float x0 = cx - bw * 0.5f, x1 = cx + bw * 0.5f, y0 = by - bh * 0.5f, y1 = by + bh * 0.5f;
-        float k = i == sel ? 1.0f : 0.45f;
-        if (i == sel) {
-            rgb_t c = dim(C_SEL, pulse);
-            frame_box(x0, y0, x1, y1, c);
-            frame_box(x0 - 7.0f, y0 - 7.0f, x1 + 7.0f, y1 + 7.0f, c);
-        } else {
-            frame_box(x0, y0, x1, y1, dim(C_BOX, 0.8f));
-        }
-        if (g->n) {                                          /* the logo fitted in the upper part */
-            float aw = bw - 40.0f, ah = bh - 90.0f;
-            float s = fminf(aw / (2.0f * g->half_w), ah / (2.0f * g->half_h));
-            float ox = cx, oy = y1 - 20.0f - ah * 0.5f;
-            for (int k2 = 0; k2 < g->n; k2++) {
-                const lseg *l = &g->seg[k2];
-                float b = (float)l->z / 255.0f * 1.8f * k;
-                if (b > 1.0f) b = 1.0f;
-                beam_add_line(ox + (l->x0 - g->cx) * s, oy + (l->y0 - g->cy) * s,
-                              ox + (l->x1 - g->cx) * s, oy + (l->y1 - g->cy) * s, 0xFF, dim(l->rgb, b));
+    float x = cx - ((float)strlen(s) * 6.0f - 2.0f) * sc * 0.5f;
+    for (; *s; s++, x += 6.0f * sc) {
+        const char *p = NULL;
+        float px = 0, py = 0, qx = 0, qy = 0;
+        int have = 0;
+        for (int i = 0; vfont[i].s; i++) if (vfont[i].c == *s) { p = vfont[i].s; break; }
+        while (p && *p) {
+            if (*p == ' ') { p++; continue; }
+            if (*p == ',') { have = 0; p++; continue; }
+            {
+                const float ax = x + (float)(p[0] - '0') * sc, ay = y + (float)(p[1] - '0') * sc;
+                const float bx = ax + (vx - ax) * depth, by = ay + (vy - ay) * depth;
+                ray(ax, ay, bx, by, side, k * 0.75f, 1.1f);
+                if (have) { ray(qx, qy, bx, by, side, k * 0.5f, 1.1f); ray(px, py, ax, ay, front, k, 3.2f); }
+                px = ax; py = ay; qx = bx; qy = by; have = 1;
+                p += 2;
             }
-        } else {
-            vfont_center(cx, by + 20.0f, 4.0f, dim(C_TEXT, k), "LOGO ?");
         }
-        vfont_center(cx, y0 + 30.0f, fminf(3.6f, (bw - 40.0f) / (6.0f * (float)strlen(g->title))),
-                     i == sel ? C_SEL : dim(C_TEXT, 0.6f), g->title);
     }
-    button(-170.0f, -212.0f, "GITHUB PAGE", sel == 2, pulse, 0, t);
+}
+
+/* ---- 3D: a model turned about its own centre, seen from the origin along +z ---- */
+typedef struct { float x, y, z; } v3;
+typedef struct { float turn, tilt; v3 at; float zoom, cx, cy; } view;
+
+static int seen_from(const view *v, v3 *q)             /* to the eye's axes; 0 = too near */
+{
+    const float ct = cosf(v->turn), st = sinf(v->turn), cp = cosf(v->tilt), sp = sinf(v->tilt);
+    const float x = q->x * ct + q->z * st, z = q->z * ct - q->x * st, y = q->y;
+    q->x = x + v->at.x; q->y = y * cp - z * sp + v->at.y; q->z = y * sp + z * cp + v->at.z;
+    return q->z >= 0.25f;
+}
+
+static void ray3(const view *v, v3 a, v3 b, rgb_t c, float k, float w)
+{
+    if (!seen_from(v, &a) || !seen_from(v, &b)) return;
+    ray(v->cx + a.x / a.z * v->zoom, v->cy + a.y / a.z * v->zoom, v->cx + b.x / b.z * v->zoom, v->cy + b.y / b.z * v->zoom, c, k, w);
+}
+
+static v3 pt(float x, float y, float z) { v3 p; p.x = x; p.y = y; p.z = z; return p; }
+
+/* a TIE fighter of half-width 2.1 s, its middle at o */
+static void tie(const view *v, v3 o, float s, rgb_t c, float k, float w)
+{
+    static const float ring[3][2] = { { 0.36f, -0.62f }, { 0.72f, -0.15f }, { 0.72f, 0.3f } };
+    static const float wing[6][2] = { { 0, -1.25f }, { 1.75f, -0.75f }, { 1.75f, 0.75f }, { 0, 1.25f }, { -1.75f, 0.75f }, { -1.75f, -0.75f } };
+#define AT(X, Y, Z) pt(o.x + s * (X), o.y + s * (Y), o.z + s * (Z))
+    for (int i = 0; i < 8; i++) {
+        const float a = ((float)i + 0.5f) * 0.785398f, b = a + 0.785398f;
+        for (int r = 0; r < 3; r++) {
+            const v3 p = AT(ring[r][0] * cosf(a), ring[r][0] * sinf(a), ring[r][1]);
+            ray3(v, p, AT(ring[r][0] * cosf(b), ring[r][0] * sinf(b), ring[r][1]), c, k, w);
+            if (r < 2) ray3(v, p, AT(ring[r + 1][0] * cosf(a), ring[r + 1][0] * sinf(a), ring[r + 1][1]), c, k, w);
+        }
+    }
+    for (int e = -1; e <= 1; e += 2) {
+        for (int i = 0; i < 6; i++) {
+            const v3 p = AT(e * 2.1f, wing[i][0], wing[i][1]);
+            ray3(v, p, AT(e * 2.1f, wing[(i + 1) % 6][0], wing[(i + 1) % 6][1]), c, k, w);
+            ray3(v, p, AT(e * 2.1f, 0, 0), c, k, w);
+        }
+        for (int i = -1; i <= 1; i += 2) ray3(v, AT(e * 0.68f, i * 0.16f, 0), AT(e * 2.1f, i * 0.16f, 0), c, k, w);
+    }
+#undef AT
+}
+
+/* the cabinet's own small depth picture, so that a panel hides what is behind it: 1 / distance, 0 = nothing */
+#define DEEP 360
+#define DEEP_HALF 175.0f                       /* picture units from the middle to the edge */
+static float deep[DEEP][DEEP];
+#define TO_DEEP(q) (((q) / DEEP_HALF + 1.0f) * DEEP * 0.5f)
+
+static void deep_fill(const v3 *p)             /* x, y in cells, z = 1 / distance: linear across the picture */
+{
+    const float area = (p[1].x - p[0].x) * (p[2].y - p[0].y) - (p[1].y - p[0].y) * (p[2].x - p[0].x);
+    const int y0 = (int)fmaxf(0, fminf(p[0].y, fminf(p[1].y, p[2].y))), y1 = (int)fminf(DEEP - 1, fmaxf(p[0].y, fmaxf(p[1].y, p[2].y)));
+    const int x0 = (int)fmaxf(0, fminf(p[0].x, fminf(p[1].x, p[2].x))), x1 = (int)fminf(DEEP - 1, fmaxf(p[0].x, fmaxf(p[1].x, p[2].x)));
+    if (fabsf(area) < 0.01f) return;           /* edge on */
+    for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) {
+        const float X = (float)x + 0.5f - p[0].x, Y = (float)y + 0.5f - p[0].y;
+        const float a = (X * (p[2].y - p[0].y) - Y * (p[2].x - p[0].x)) / area, b = (Y * (p[1].x - p[0].x) - X * (p[1].y - p[0].y)) / area;
+        const float z = p[0].z + a * (p[1].z - p[0].z) + b * (p[2].z - p[0].z);
+        if (a >= 0 && b >= 0 && a + b <= 1 && z > deep[y][x]) deep[y][x] = z;
+    }
+}
+
+static int deep_hides(float x, float y, float z)      /* only when the cells around hide it too: a line on an edge stays */
+{
+    const int X = (int)x, Y = (int)y;
+    if (X < 1 || Y < 1 || X > DEEP - 2 || Y > DEEP - 2) return 0;
+    for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) if (1.0f / z < 1.0f / fmaxf(deep[Y + j][X + i], 0.01f) + 0.012f) return 0;
+    return 1;
+}
+
+static void cabinet(float cx, float cy, float zoom, double t, float k)
+{
+    /* walls, canopy, black plastic, seat, panel, red, yellow, white, green, faint */
+    static const float width[10] = { 1.7f, 1.5f, 1.2f, 1.2f, 1.3f, 1.3f, 1.4f, 1.4f, 1.4f, 1.0f }, bright[10] = { 1, 0.9f, 0.8f, 0.8f, 0.95f, 0.95f, 1, 0.9f, 1, 0.5f };
+    const rgb_t colour[10] = { MAKE_RGB(50, 90, 255), MAKE_RGB(100, 150, 255), MAKE_RGB(135, 145, 185), MAKE_RGB(150, 110, 230), C_ORANGE, C_RED, C_YELLOW, C_WHITE, C_GREEN, MAKE_RGB(70, 110, 230) };
+    view v = { 0 };
+    v.turn = 5.2f + (float)fmod(t * 0.45, 6.283185); v.turn -= 0.5f * sinf(v.turn);  /* slower past the player's side, quicker past the plain end */ v.tilt = -0.20f; v.at.z = 4.6f; v.zoom = zoom; v.cx = cx; v.cy = cy;
+#define AT(p) pt((p)[0] * 0.001f, (p)[1] * 0.001f - 0.76f, (p)[2] * 0.001f)
+    memset(deep, 0, sizeof deep);
+    for (size_t i = 0; i < sizeof cabinet_solid / sizeof cabinet_solid[0]; i++) {
+        v3 p[3];
+        int ok = 1;
+        for (int j = 0; j < 3; j++) {
+            p[j] = AT(cabinet_solid[i] + j * 3);
+            ok &= seen_from(&v, &p[j]);
+            p[j].x = TO_DEEP(p[j].x / p[j].z * zoom); p[j].y = TO_DEEP(p[j].y / p[j].z * zoom); p[j].z = 1.0f / p[j].z;
+        }
+        if (ok) deep_fill(p);
+    }
+    const short *const parts[2] = { cabinet_lines, vr_game ? cabinet_title_esb : cabinet_title_sw };
+    for (int part = 0; part < 2; part++) for (const short *p = parts[part]; *p >= 0; p += 2 + p[1] * 3) {
+        const int c = p[0];
+        for (int i = 1; i < p[1]; i++) {
+            v3 a = AT(p + 2 + i * 3 - 3), b = AT(p + 2 + i * 3);
+            float ax, ay, bx, by, from = 0;
+            int steps, was = 0;
+            if (!seen_from(&v, &a) || !seen_from(&v, &b)) continue;
+            ax = a.x / a.z * zoom; ay = a.y / a.z * zoom; bx = b.x / b.z * zoom; by = b.y / b.z * zoom;
+            steps = 1 + (int)(fmaxf(fabsf(bx - ax), fabsf(by - ay)) * 1.2f);
+            for (int j = 0; j <= steps; j++) {              /* draw the runs in sight */
+                const float u = (float)j / (float)steps;
+                const int now = !deep_hides(TO_DEEP(ax + (bx - ax) * u), TO_DEEP(ay + (by - ay) * u), 1.0f / a.z + (1.0f / b.z - 1.0f / a.z) * u);
+                if (now && !was) from = u;
+                if (was && (!now || j == steps) && u > from) {
+                    const float shade = 1.25f - 0.30f * ((a.z + b.z) * 0.5f - 3.7f);         /* the far side a little darker */
+                    ray(cx + ax + (bx - ax) * from, cy + ay + (by - ay) * from, cx + ax + (bx - ax) * u, cy + ay + (by - ay) * u, colour[c], k * bright[c] * fminf(1, shade), width[c]);
+                }
+                was = now;
+            }
+        }
+    }
+#undef AT
+}
+
+/* the headset, with the battle around it */
+static void battle(float cx, float cy, double t, float k, int on)
+{
+    static const float face[12][2] = { { -1, .3f }, { -.8f, .52f }, { .8f, .52f }, { 1, .3f }, { 1, -.3f }, { .75f, -.5f }, { .3f, -.5f },
+                                       { .14f, -.28f }, { -.14f, -.28f }, { -.3f, -.5f }, { -.75f, -.5f }, { -1, -.3f } };
+    static const float strap[7][2] = { { -1.04f, .25f }, { -1, .9f }, { -.6f, 1.6f }, { 0, 1.8f }, { .6f, 1.6f }, { 1, .9f }, { 1.04f, .25f } };
+    static const float eye[4][2] = { { -.1f, .2f }, { .1f, .2f }, { .1f, -.12f }, { -.1f, -.12f } };
+    view v = { 0 };
+    v.turn = 0.45f * (float)sin(t * 0.6); v.tilt = 0.08f; v.at.z = 5.2f; v.zoom = 300; v.cx = cx; v.cy = cy;
+    for (int i = 0; i < 12; i++) {
+        const float *a = face[i], *b = face[(i + 1) % 12];
+        ray3(&v, pt(a[0], a[1], -.35f), pt(b[0], b[1], -.35f), C_WHITE, k, 1.6f);
+        ray3(&v, pt(a[0] * 1.04f, a[1] * 1.04f, .25f), pt(b[0] * 1.04f, b[1] * 1.04f, .25f), C_WHITE, k, 1.6f);
+        ray3(&v, pt(a[0], a[1], -.35f), pt(a[0] * 1.04f, a[1] * 1.04f, .25f), C_WHITE, k, 1.6f);
+    }
+    for (int i = 0; i < 12; i++) {                                              /* three cameras */
+        const float *a = eye[i % 4], *b = eye[(i + 1) % 4], x = (float)(i / 4 - 1) * .52f;
+        ray3(&v, pt(x + a[0], a[1], -.37f), pt(x + b[0], b[1], -.37f), C_WHITE, k, 1.6f);
+    }
+    for (int i = 1; i < 7; i++) for (int e = -1; e <= 1; e += 2)
+        ray3(&v, pt(strap[i - 1][0], e * .16f, strap[i - 1][1]), pt(strap[i][0], e * .16f, strap[i][1]), C_WHITE, k, 1.6f);
+    for (int i = 0; i < 3; i++) {
+        const float a = (float)(t * (on ? 0.75 : 0.3)) + (float)i * 2.094f, r = 2.55f;
+        view w = { 0 };
+        w.turn = -a; w.at = pt(sinf(a) * r, 0.25f - 0.8f * cosf(a), 6.2f - cosf(a) * r); w.zoom = 300; w.cx = cx; w.cy = cy;
+        tie(&w, pt(0, 0, 0), 0.36f, C_GREEN, k * (0.55f + 0.45f * cosf(a)), 1.4f);
+    }
+    for (int i = 0; i < 84; i++) {                                              /* the ground's three rings */
+        const float r = 2.0f + 0.9f * (float)(i / 28), y = -1.5f - 0.15f * (float)(i / 28), a = (float)(i % 28) * 0.2244f, b = a + 0.2244f;
+        view w = { 0 };
+        w.at.z = 6.6f; w.zoom = 230; w.cx = cx; w.cy = cy - 8;
+        ray3(&w, pt(r * cosf(a), y, r * sinf(a)), pt(r * cosf(b), y, r * sinf(b)), C_BLUE, k * 0.55f, 1.0f);
+    }
+    if (on) for (int e = -1; e <= 1; e += 2) {
+        const float u = (float)fmod(t * 1.8 + (e > 0 ? 0.5 : 0.0), 1.0);
+        ray(cx + e * (20 + 170 * u), cy + e * (10 + 80 * u), cx + e * (40 + 190 * u), cy + e * (18 + 90 * u), C_RED, 1 - u, 2.4f);
+    }
+}
+
+/* the Death Star trench rushing by, inside a window */
+static void trench_ray(const zone *z, float x0, float y0, float x1, float y1, float k)
+{
+    const float d[2] = { x1 - x0, y1 - y0 }, p[2] = { x0, y0 }, c[2] = { z->x, z->y }, h[2] = { z->w * 0.5f, z->h * 0.5f };
+    float a = 0, b = 1;
+    for (int i = 0; i < 2; i++) {
+        float u, v;
+        if (d[i] == 0) { if (fabsf(p[i] - c[i]) > h[i]) return; continue; }
+        u = (c[i] - h[i] - p[i]) / d[i]; v = (c[i] + h[i] - p[i]) / d[i];
+        a = fmaxf(a, fminf(u, v)); b = fminf(b, fmaxf(u, v));
+    }
+    if (a < b) ray(x0 + d[0] * a, y0 + d[1] * a, x0 + d[0] * b, y0 + d[1] * b, MAKE_RGB(30, 60, 255), k, 1.1f);
+}
+
+static void trench(const zone *z, double t, float k)
+{
+    static const float edge[8][2] = { { -1, -1.12f }, { 1, -1.12f }, { -1, .55f }, { 1, .55f }, { -1, -.3f }, { 1, -.3f }, { -.35f, -1.12f }, { .35f, -1.12f } };
+    const float w = z->w * 0.5f, h = z->h * 0.5f, x = z->x, y = z->y + z->h * 0.12f;
+    for (int i = 0; i < 8; i++)
+        trench_ray(z, x + edge[i][0] * w, y + edge[i][1] * h, x + edge[i][0] * w / 14, y + edge[i][1] * h / 14, k * 0.8f);
+    for (int i = 0; i < 12; i++) {
+        const float d = 0.8f + (float)fmod((double)i - fmod(t * 1.6, 1.0) + 12.0, 12.0) * 1.05f, f = k * fminf(1, 1.6f / d + 0.1f);
+        const float X = w / d, top = y + 0.55f * h / d, low = y - 1.12f * h / d;
+        trench_ray(z, x - X, top, x - X, low, f);
+        trench_ray(z, x - X, low, x + X, low, f);
+        trench_ray(z, x + X, low, x + X, top, f);
+    }
+}
+
+static void button(int i, const char *label, float pulse, int alert, double t)
+{
+    const zone *z = &zones[page][i];
+    const int on = sel == i;
+    rgb_t c = on ? C_YELLOW : C_BLUE;
+    if (alert) c = ((int)(t * 3.0) & 1) ? C_RED : C_YELLOW;       /* a new version: blink red / yellow */
+    cut_box(z, 0, 7, c, on ? pulse : alert ? 1.0f : 0.8f, on ? 2.0f : 1.3f);
+    if (alert) cut_box(z, 5, 9, c, 1, 1.3f);
+    vfont_center(z->x, z->y - 7.0f, 2.4f, on ? C_YELLOW : alert ? c : dim(C_GREEN, 0.8f), label);
+}
+
+static void card(int i, float pulse, double t)
+{
+    const game *g = &games[i];
+    const zone *z = &zones[page][i];
+    const int on = i == sel, vr = page == PAGE_VRGAMES;
+    const float x = z->x - (vr ? 76.0f : 0.0f), y = z->y + 18.0f, w = z->w - (vr ? 180.0f : 50.0f), k = on ? 1.0f : 0.55f;
+    if (on) { cut_box(z, 0, 0, C_YELLOW, pulse, 1.6f); cut_box(z, 6.5f, 0, C_YELLOW, pulse, 1.6f); }
+    else cut_box(z, 0, 0, C_BLUE, 0.8f, 1.3f);
+    if (g->n) {                                          /* the logo fitted in the upper part */
+        const float s = fminf(w / (2.0f * g->half_w), (z->h - 72.0f) / (2.0f * g->half_h));
+        for (int j = 0; j < g->n; j++) {
+            const lseg *l = &g->seg[j];
+            ray(x + (l->x0 - g->cx) * s, y + (l->y0 - g->cy) * s, x + (l->x1 - g->cx) * s, y + (l->y1 - g->cy) * s,
+                l->rgb, fminf(1.0f, (float)l->z / 255.0f * 1.8f) * k, 1.3f);
+        }
+    } else {
+        vfont_center(x, z->y + 10.0f, 4.0f, dim(C_GREEN, 0.6f), "LOGO ?");
+    }
+    if (vr) {                                            /* beside it, VR comes out of the card */
+        const float out = on ? 0.5f + 0.5f * (float)sin(t * 1.4) : 0.0f, sc = 12.5f + out * 0.8f, cx = z->x + 137.0f;
+        big_text(cx, y - 3.0f * sc, sc, "VR", z->x - 40.0f, y + 26.0f, 0.18f + out * 0.08f, C_YELLOW, C_RED, k);
+    }
+    vfont_center(z->x, z->y - z->h * 0.5f + 14.0f, fminf(3.0f, (z->w - 40.0f) / (6.0f * (float)strlen(g->title))),
+                 on ? C_YELLOW : dim(C_GREEN, 0.6f), g->title);
+}
+
+static void draw_games(double t, float pulse)
+{
+    const zone *gate = &zones[PAGE_GAMES][S_VR];
+    const int on_vr = sel == S_VR;
+    const float k = on_vr ? 1.0f : 0.6f, out = on_vr ? 0.5f + 0.5f * (float)sin(t * 1.4) : 0.0f;
+    zone in = *gate;
+    vfont_center(0.0f, 232.0f, 6.5f, C_RED, "SELECT GAME");
+    for (int i = 0; i < 2; i++) card(i, pulse, t);
+    /* the gate to the VR page: the trench opens in it, the letters and two TIEs come out */
+    cut_box(gate, 0, 22, on_vr ? C_YELLOW : C_BLUE, on_vr ? pulse : 0.9f, 1.6f);
+    if (on_vr) cut_box(gate, 6.5f, 25, C_YELLOW, pulse, 1.6f);
+    in.w -= 8; in.h -= 8;
+    trench(&in, t * (on_vr ? 1.0 : 0.35), k * 0.62f);
+    big_text(0, gate->y - 22.0f + out * 3.0f, 11.5f + out * 0.7f, "VR MODE", 0, gate->y + 9.0f, 0.15f + out * 0.06f, on_vr ? C_YELLOW : C_ORANGE, C_RED, k);
+    vfont_center(0, gate->y - 58.0f, 2.3f, dim(C_WHITE, on_vr ? 0.95f : 0.55f), "STEP INSIDE THE 1983 COCKPIT");
+    for (int e = -1; e <= 1; e += 2) {
+        view v = { 0 };
+        v.turn = (float)e * (0.55f + 0.18f * (float)sin(t * 0.9 + e)); v.at.z = 6.6f - out * 1.5f; v.zoom = 150;
+        v.cx = (float)e * 372.0f; v.cy = gate->y + 8.0f + 6.0f * (float)sin(t * 1.3 + e * 2);
+        tie(&v, pt(0, 0, 0), 1, C_GREEN, k, 1.4f);
+    }
+    button(S_GITHUB, "GITHUB PAGE", pulse, 0, t);
     if (update_ready) {
         char label[48], msg[96];
         snprintf(label, sizeof label, "UPDATE TO V%s", new_version);
-        button(170.0f, -212.0f, label, sel == 3, pulse, 1, t);
+        button(S_UPDATE, label, pulse, 1, t);
         snprintf(msg, sizeof msg, "NEW VERSION V%s AVAILABLE", new_version);
-        if (!status_msg[0]) vfont_center(0.0f, -262.0f, 1.8f, C_SEL, msg);
+        if (!status_msg[0]) vfont_center(0.0f, -262.0f, 1.8f, C_YELLOW, msg);
     } else {
-        button(170.0f, -212.0f, "UPDATE", sel == 3, pulse, 0, t);
+        button(S_UPDATE, vr_missing ? "GET THE VR FILES" : "UPDATE", pulse, vr_missing, t);
+        if (vr_missing && !status_msg[0]) vfont_center(0.0f, -262.0f, 1.8f, C_YELLOW, "VR NEEDS A FEW MORE FILES");
     }
-    if (status_msg[0]) vfont_center(0.0f, -262.0f, 1.8f, C_SEL, status_msg);
-    vfont_center(0.0f, -282.0f, 2.2f, C_DIM, "ARROWS: CHOOSE    ENTER / FIRE: SELECT    ESC: QUIT");
-    vfont_center(470.0f, -282.0f, 2.2f, C_DIM, "V" TRILOGY_VERSION);
+    if (status_msg[0]) vfont_center(0.0f, -262.0f, 1.8f, C_YELLOW, status_msg);
+    vfont_center(0.0f, -284.0f, 2.0f, C_DIM, "ARROWS: CHOOSE    ENTER / FIRE: SELECT    ESC: QUIT");
+    vfont_center(470.0f, -284.0f, 2.0f, C_DIM, "V" TRILOGY_VERSION);
+}
+
+/* the housing around the cabinet's screen: octagon, studs, triangles, pipes, lamps */
+static void cockpit(double t)
+{
+    static const float frame[8][2] = { { -400, 268 }, { 400, 268 }, { 496, 200 }, { 496, -112 }, { 420, -196 }, { -420, -196 }, { -496, -112 }, { -496, 200 } };
+    static const float outer[8][2] = { { -408, 275 }, { 408, 275 }, { 506, 205 }, { 506, -117 }, { 428, -203 }, { -428, -203 }, { -506, -117 }, { -506, 205 } };
+    static const float tri1[3][2] = { { 514, -128 }, { 436, -200 }, { 514, -262 } }, tri2[3][2] = { { 505, -148 }, { 452, -200 }, { 505, -244 } };
+    static const float gate1[4][2] = { { 318, -212 }, { 400, -212 }, { 418, -230 }, { 330, -230 } }, gate2[4][2] = { { 326, -217 }, { 392, -217 }, { 402, -225 }, { 334, -225 } };
+    static const struct { float x, y, w, h, beat; rgb_t c; } lamp[4] = {
+        { 206, -226, 26, 12, 1.7f, C_RED }, { 246, -226, 26, 5, 2.3f, C_YELLOW }, { 246, -217, 26, 3, 1.1f, C_ORANGE }, { 286, -226, 26, 12, 0.9f, C_ORANGE } };
+    shape(frame, 8, 1, 1, C_STEEL, 1.0f, 2.2f);
+    shape(outer, 8, 1, 1, C_STEEL, 0.55f, 1.2f);
+    for (int e = -1; e <= 1; e += 2) {
+        const float s = (float)e;
+        shape(tri1, 3, 1, s, C_STEEL, 0.7f, 1.3f);
+        shape(tri2, 3, 1, s, C_STEEL, 0.45f, 1.0f);
+        for (int r = 7; r <= 15; r += 4) for (int i = 0; i < 10; i++)
+            ray(s * 522 + r * .45f * cosf(i * .6283f), -20 + r * 1.6f * sinf(i * .6283f), s * 522 + r * .45f * cosf((i + 1) * .6283f), -20 + r * 1.6f * sinf((i + 1) * .6283f), C_STEEL, 0.7f, 1);
+        for (int dx = -5; dx <= 6; dx += 11) {
+            ray(s * 520 + dx, 6, s * 520 + dx, 262, C_STEEL, 0.6f, 1.2f);
+            ray(s * 520 + dx, -46, s * 520 + dx, -120, C_STEEL, 0.6f, 1.2f);
+        }
+        for (int i = 0; i < 4; i++) {
+            const float k = sin(t * lamp[i].beat + s * lamp[i].x) > -0.2 ? 0.55f : 0.25f;
+            for (float q = 0; q <= lamp[i].h; q += 2.4f)
+                ray(s * lamp[i].x - lamp[i].w * 0.5f, lamp[i].y + q, s * lamp[i].x + lamp[i].w * 0.5f, lamp[i].y + q, lamp[i].c, k, 1.4f);
+        }
+        shape(gate1, 4, 1, s, C_BLUE, 0.9f, 1.4f);
+        shape(gate2, 4, 1, s, C_CYAN, 0.6f, 1.0f);
+    }
+    for (int i = -3; i <= 3; i++) {
+        const float x = (float)i * 46.0f, stud[4][2] = { { x - 9, -206 }, { x + 9, -206 }, { x + 6, -232 }, { x - 6, -232 } };
+        shape(stud, 4, 1, 1, C_STEEL, 0.9f, 1.2f);
+        ray(x - 6, -213, x + 6, -213, C_STEEL, 0.8f, 1);
+    }
+}
+
+static void headset_line(void)
+{
+    vfont_center(0, 174, 1.9f, vr_failed ? C_RED : headset == 1 ? C_GREEN : C_YELLOW,
+                 vr_failed ? "THE GAME COULD NOT START IN THE HEADSET - TRY AGAIN" : headset == 1 ? "HEADSET READY" : headset == 0 ? "HEADSET NOT CONNECTED - CHOOSE AND PUT IT ON" : "LOOKING FOR THE HEADSET");
+}
+
+static void draw_vrgames(double t, float pulse)
+{
+    static const char *const about[3] = { "PLAY THE 1983 GAME IN YOUR HEADSET", "PLAY THE 1985 GAME IN YOUR HEADSET", "BACK TO THE FIRST PAGE" };
+    cockpit(t);
+    big_text(0, 212, 6, "CHOOSE YOUR VR GAME", 0, 60, 0.06f, C_YELLOW, C_RED, 1);
+    headset_line();
+    for (int i = 0; i < 2; i++) card(i, pulse, t);
+    vfont_center(0, -172, 2, dim(C_WHITE, 0.9f), about[sel]);
+    button(S_BACK, "< BACK", pulse, 0, t);
+}
+
+static void draw_vr(double t, float pulse)
+{
+    const float left = zones[PAGE_VR][0].x, right = zones[PAGE_VR][1].x;
+    cockpit(t);
+    big_text(0, 212, vr_game ? 5.0f : 6.0f, vr_game ? "THE EMPIRE STRIKES BACK VR" : "STAR WARS VR", 0, 60, 0.06f, C_YELLOW, C_RED, 1);
+    if (waiting) {
+        const char *run = headset == 1 ? "STARTING" : "PUT ON YOUR HEADSET";
+        battle(0, 60, t, 1, 1);
+        vfont_center(0, -84, 4, dim(C_YELLOW, pulse), run);
+        vfont_center(0, -120, 2, C_WHITE, "OPEN VIRTUAL DESKTOP IN THE HEADSET AND CONNECT TO THIS PC");
+        vfont_center(0, -146, 2, C_GREEN, "THE GAME STARTS BY ITSELF");
+        button(S_BACK, "< BACK", pulse, 0, t);
+        return;
+    }
+    headset_line();
+    cabinet(left, 44, 540, t, sel == 0 ? 1.0f : 0.5f);
+    battle(right, 54, t, sel == 1 ? 1.0f : 0.5f, sel == 1);
+    ray(4, 140, 4, -152, C_BLUE, 0.5f, 1);
+    vfont_center(left, -104, 3, sel == 0 ? C_YELLOW : dim(C_GREEN, 0.7f), "IN THE CABINET");
+    vfont_center(right, -104, 3, sel == 1 ? C_YELLOW : dim(C_GREEN, 0.7f), "NO CABINET");
+    for (int i = 0; i < 2; i++) button(i, vr_modes[i].label, pulse, 0, t);
+    vfont_center(0, -182, 2, dim(C_WHITE, 0.9f), sel < 2 ? vr_modes[sel].about : "BACK TO THE CHOICE OF GAME");
+    button(S_BACK, "< BACK", pulse, 0, t);
+}
+
+static void draw(double t, float dt)
+{
+    const float pulse = 0.75f + 0.25f * (float)sin(t * 5.0);
+    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    beam_clear();
+    if (warp > 0.0f) warp -= dt * 1.4f;
+    stars(dt);
+    if (warp < 0.3f) { if (page == PAGE_VR) draw_vr(t, pulse); else if (page == PAGE_VRGAMES) draw_vrgames(t, pulse); else draw_games(t, pulse); }
+    if (mouse_shown > 0.0f) {                                /* the pointer is the game's own sight */
+        mouse_shown -= dt;
+        for (int i = 0; i < 4; i++) {
+            const float x = i & 1 ? 1.0f : -1.0f, y = i & 2 ? 1.0f : -1.0f;
+            ray(mouse_x + x * 4, mouse_y + y * 4, mouse_x + x * 14, mouse_y + y * 8, C_CYAN, 1, 1.6f);
+            ray(mouse_x + x * 4, mouse_y + y * 4, mouse_x + x * 8, mouse_y + y * 14, C_CYAN, 1, 1.6f);
+        }
+    }
     beam_draw_all(beam_proj);
 }
 
 /* ---- input: edges of left / right / play / quit from keys, mouse and sticks ---- */
-enum { IN_LEFT = 1, IN_RIGHT = 2, IN_PLAY = 4, IN_QUIT = 8, IN_UP = 16, IN_DOWN = 32 };
+enum { IN_LEFT = 1, IN_RIGHT = 2, IN_PLAY = 4, IN_QUIT = 8, IN_UP = 16, IN_DOWN = 32, IN_CLICK = 64, IN_BACK = 128 };
 static char joy_ignore[256];
 
 static int joy_ignored(int d)
@@ -605,25 +1053,60 @@ static int joy_ignored(int d)
 }
 
 static int dbg_src;
+/* Y on a gamepad: real, or the headset's controllers when Virtual Desktop shows them as one */
+static int pad_y(void)
+{
+    typedef struct { DWORD packet; WORD buttons; BYTE trigger[2]; SHORT stick[4]; } pad_state;
+    typedef DWORD (WINAPI *get_state)(DWORD, pad_state *);
+    static get_state get;
+    static int tried, there_[4];
+    static ULONGLONG looked;
+    int y = 0;
+    if (!tried) {
+        HMODULE m = LoadLibraryA("xinput1_4.dll");
+        tried = 1;
+        if (m) get = (get_state)(void (*)(void))GetProcAddress(m, "XInputGetState");
+    }
+    if (!get) return 0;
+    const int look = GetTickCount64() - looked > 2000;      /* asking for an absent pad is slow */
+    if (look) looked = GetTickCount64();
+    for (int i = 0; i < 4; i++) {
+        pad_state p;
+        if (!there_[i] && !look) continue;
+        memset(&p, 0, sizeof p);
+        const int here = get((DWORD)i, &p) == ERROR_SUCCESS;
+        if (here != there_[i]) LOG_INFO("gamepad %d %s", i + 1, here ? "on" : "off");
+        there_[i] = here;
+        if (here && p.buttons & 0x8000) y = 1;
+    }
+    return y;
+}
+
+/* what goes back one page, whatever shape the headset's Y arrives in: a gamepad's Y, the right mouse button, a back key */
+static int back_held(void)
+{
+    static const BYTE keys[] = { VK_RBUTTON, VK_XBUTTON1, VK_BROWSER_BACK, VK_BACK };
+    static int was;
+    int back = 0;
+    if (GetForegroundWindow() != hWnd) return 0;
+    for (int i = 0; i < (int)sizeof keys; i++) if (GetAsyncKeyState(keys[i]) & 0x8000) back = keys[i];
+    if (back && !was) LOG_INFO("menu: back, by key %02X", back);
+    was = back;
+    return back != 0;
+}
+
 static int read_inputs(void)
 {
-    static int mouse_acc, mouse_acc_y;
     dbg_src = 0;
-    int mx, my, s = 0, d, b;
+    int s = 0, d, b;
 
     if (key[KEY_LEFT]) s |= IN_LEFT;
     if (key[KEY_RIGHT]) s |= IN_RIGHT;
-    if (key[KEY_ENTER] || key[KEY_SPACE] || key[KEY_LCONTROL] || (mouse_b & 1)) s |= IN_PLAY;
+    if (key[KEY_ENTER] || key[KEY_SPACE] || key[KEY_LCONTROL]) s |= IN_PLAY;
+    if (mouse_b & 1) s |= IN_CLICK;
     if (key[KEY_ESC]) s |= IN_QUIT;
     if (key[KEY_UP]) s |= IN_UP;
     if (key[KEY_DOWN]) s |= IN_DOWN;
-    get_mouse_mickeys(&mx, &my);
-    mouse_acc += mx;
-    mouse_acc_y += my;
-    if (mouse_acc < -60) { s |= IN_LEFT; mouse_acc = 0; }
-    if (mouse_acc > 60) { s |= IN_RIGHT; mouse_acc = 0; }
-    if (mouse_acc_y < -60) { s |= IN_UP; mouse_acc_y = 0; }
-    if (mouse_acc_y > 60) { s |= IN_DOWN; mouse_acc_y = 0; }
     poll_joystick();
     for (d = 0; d < num_joysticks; d++) {
         if (!joystick_is_connected(d) || !joystick_has_stick(d) || joy_ignored(d)) continue;
@@ -634,17 +1117,240 @@ static int read_inputs(void)
         for (b = 0; b < joy[d].num_buttons && b < 4; b++)
             if (joy[d].button[b].b) { s |= IN_PLAY; dbg_src = 100 + d * 10 + b; }
     }
-    if (s & IN_PLAY && !dbg_src) dbg_src = (key[KEY_ENTER] ? 1 : 0) | (key[KEY_SPACE] ? 2 : 0) | (key[KEY_LCONTROL] ? 4 : 0) | ((mouse_b & 1) ? 8 : 0);
+    if (pad_y()) { s |= IN_BACK; if (dbg_src) s &= ~IN_PLAY; }      /* the same button is also a "play" of the stick above */
+    if (back_held()) s |= IN_BACK;
+    if (s & IN_PLAY && !dbg_src) dbg_src = (key[KEY_ENTER] ? 1 : 0) | (key[KEY_SPACE] ? 2 : 0) | (key[KEY_LCONTROL] ? 4 : 0);
     return s;
 }
 
-int selector_main(HINSTANCE hInstance)
+/* ---- choosing ---- */
+enum { A_NONE, A_QUIT, A_PLAY, A_GITHUB, A_UPDATE };
+static volatile LONG ticket, there, absent;    /* a choice of a VR mode, and the last one the headset answered yes / no to */
+static volatile LONG playing;                  /* the game has the headset: leave it alone */
+
+static void go(int to, int s)
+{
+    const int was = page;
+    page = to; sel = s; waiting = 0; vr_failed = 0; warp = 1.0f;
+    if (was != to) music(to == PAGE_VR ? vr_game : -1);          /* only once a game is chosen, and its own */
+}
+
+static void wait_headset(int mode)
+{
+    last_vr = mode;
+    waiting = mode + 1;
+    vr_failed = 0;
+    InterlockedIncrement(&ticket);
+}
+
+static void go_back(void) { if (page == PAGE_VR) go(PAGE_VRGAMES, vr_game); else go(PAGE_GAMES, S_VR); }
+
+/* one refresh of keys and mouse; the VR pages are dealt with here, the rest is returned */
+static int choose(int edge, int moved)
+{
+    static const int way[2][4][5] = {          /* left, right, down, up */
+        { { 0, 0, 0, 3, 3 }, { 1, 1, 1, 4, 4 }, { 2, 2, 3, 3, 4 }, { 0, 1, 0, 2, 2 } },
+        { { 0, 0, 0 }, { 1, 1, 1 }, { 2, 2, 2 }, { 0, 1, 0 } } };
+    const int over = moved || (edge & IN_CLICK) ? zone_at(mouse_x, mouse_y) : -1;
+    int play = edge & IN_PLAY;
+    if (edge & IN_BACK) {                      /* like "< BACK"; the first page has none, and it must not quit */
+        if (page == PAGE_GAMES) return A_NONE;
+        edge = IN_QUIT;
+    }
+    if (waiting) {                             /* only a way back: a stray button while the headset goes on must not cancel */
+        if ((edge & IN_QUIT) || ((edge & IN_CLICK) && over == S_BACK)) { waiting = 0; sel = last_vr; }
+        return A_NONE;
+    }
+    if (edge & IN_QUIT) {
+        if (page == PAGE_GAMES) return A_QUIT;
+        go_back();
+        return A_NONE;
+    }
+    if (edge & IN_LEFT) sel = way[page != PAGE_GAMES][0][sel];
+    if (edge & IN_RIGHT) sel = way[page != PAGE_GAMES][1][sel];
+    if (edge & IN_DOWN) sel = way[page != PAGE_GAMES][2][sel];
+    if (edge & IN_UP) sel = way[page != PAGE_GAMES][3][sel];
+    if (page == PAGE_GAMES && sel < 2) last_game = sel;
+    if (over >= 0) { sel = over; if (edge & IN_CLICK) play = 1; }
+    if (!play) return A_NONE;
+    if (page != PAGE_GAMES) {
+        if (sel == S_BACK) go_back();
+        else if (page == PAGE_VR) wait_headset(sel);
+        else { vr_game = sel; go(PAGE_VR, last_vr); }
+        return A_NONE;
+    }
+    if (sel == S_VR) {
+        if (vr_missing) return A_UPDATE;       /* it fetches them, and says so */
+        go(PAGE_VRGAMES, vr_game);
+        return A_NONE;
+    }
+    return sel == S_GITHUB ? A_GITHUB : sel == S_UPDATE ? A_UPDATE : A_PLAY;
+}
+
+/* the pointer in picture units; 1 when it moved */
+static int read_pointer(void)
+{
+    static POINT was = { -1, -1 };
+    POINT p;
+    int x, y, w, h, moved;
+    if (!GetCursorPos(&p) || GetForegroundWindow() != hWnd) return 0;
+    ScreenToClient(hWnd, &p);
+    moved = was.x != -1 && (p.x != was.x || p.y != was.y);
+    was = p;
+    GetViewportRect(&x, &y, &w, &h);
+    if (w < 1 || h < 1) return 0;
+    mouse_x = ((float)(p.x - x) / (float)w * 2.0f - 1.0f) * PIC_HW;
+    mouse_y = (1.0f - (float)(p.y - y) / (float)h * 2.0f) * PIC_HH;
+    if (moved) mouse_shown = 3.0f;
+    return moved;
+}
+
+/* ---- the headset ---- */
+static void start_virtual_desktop(void)
+{
+    static const wchar_t name[] = L"VirtualDesktop.Streamer.exe";
+    PROCESSENTRY32W e;
+    wchar_t path[MAX_PATH];
+    HANDLE all = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    int found = 0;
+    e.dwSize = sizeof e;
+    if (all != INVALID_HANDLE_VALUE) {
+        for (BOOL ok = Process32FirstW(all, &e); ok && !found; ok = Process32NextW(all, &e)) found = !_wcsicmp(e.szExeFile, name);
+        CloseHandle(all);
+    }
+    if (found) return;
+    if (!ExpandEnvironmentStringsW(L"%ProgramFiles%\\Virtual Desktop Streamer\\VirtualDesktop.Streamer.exe", path, MAX_PATH)
+        || GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES) { LOG_INFO("Virtual Desktop is not installed: waiting for any headset"); return; }
+    LOG_INFO("starting Virtual Desktop: %d", (int)(INT_PTR)ShellExecuteW(NULL, L"open", path, NULL, NULL, SW_SHOWMINNOACTIVE));
+}
+
+/* Asks for the headset with a second copy of this exe (--headset), so a stuck VR program cannot freeze the page. */
+static DWORD WINAPI probe_thread(LPVOID unused)
+{
+    LONG started = 0;
+    (void)unused;
+    for (;; Sleep(150)) {
+        static DWORD asked;
+        const LONG n = ticket;
+        const int now = waiting && there != n && absent != n;      /* a fresh choice wants a fresh answer */
+        if (page == PAGE_GAMES || playing || (waiting && there == n)) continue;
+        if (!now && GetTickCount() - asked < (headset == 1 ? 4000u : 1500u)) continue;
+        headset = run_game(games[0].exe, "--headset", 8000) == 0;
+        asked = GetTickCount();
+        if (headset) InterlockedExchange(&there, n);
+        else {
+            InterlockedExchange(&absent, n);
+            if (waiting && started != n) { started = n; start_virtual_desktop(); }
+        }
+    }
+}
+
+/* What the headset validated on 31/12: smoothing at 60 %, and nothing else set.
+ * Empire: 80 %; 100 % was tried in the headset and felt like slow motion.
+ * mode: 0, 1 or -1 = no VR */
+static void vr_settings(int mode)
+{
+    SetEnvironmentVariableA("RELIEF_VR", mode >= 0 ? "1" : NULL);
+    SetEnvironmentVariableA("RELIEF_FLUIDE", mode < 0 ? NULL : vr_game ? "80" : "60");
+    SetEnvironmentVariableA("RELIEF_CABINE", mode >= 0 && vr_modes[mode].cabinet ? "1" : NULL);
+}
+
+/* ---- the hidden self-check: --menu-test DIR walks the pages and leaves a picture of each ---- */
+static int save_page(const char *dir, const char *name, double t)
+{
+    const int w = 1600, h = 900;
+    GLuint fbo, rb;
+    char path[MAX_PATH];
+    unsigned char *px = (unsigned char *)malloc((size_t)w * h * 3);
+    size_t len = 0;
+    void *png;
+    FILE *f;
+    int ok = 0;
+    if (!px) return 0;
+    glGenFramebuffers(1, &fbo); glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glGenRenderbuffers(1, &rb); glBindRenderbuffer(GL_RENDERBUFFER, rb);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, w, h);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, rb);
+    glViewport(0, 0, w, h);
+    beam_set_smoothing(PIC_HW * 2 / (float)w);
+    draw(t, 0.0f);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glReadPixels(0, 0, w, h, GL_RGB, GL_UNSIGNED_BYTE, px);
+    png = tdefl_write_image_to_png_file_in_memory_ex(px, w, h, 3, &len, 6, MZ_TRUE);
+    snprintf(path, sizeof path, "%s\\%s.png", dir, name);
+    f = png ? fopen(path, "wb") : NULL;
+    if (f) { ok = fwrite(png, 1, len, f) == len; fclose(f); }
+    free(png); free(px);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0); glDeleteRenderbuffers(1, &rb); glDeleteFramebuffers(1, &fbo);
+    return ok;
+}
+
+static int run_script(const char *dir)
+{
+    int bad = 0;
+#define CHECK(x) do { if (!(x)) { bad++; LOG_ERROR("menu test: %s (page %d, sel %d, waiting %d)", #x, page, sel, waiting); } } while (0)
+#define CLICK(X, Y) (mouse_x = (X), mouse_y = (Y), choose(IN_CLICK, 0))
+#define SAVE(n, t) do { warp = 0; CHECK(save_page(dir, n, t)); } while (0)
+    music_on = 0; page = PAGE_GAMES; sel = last_game = 0; last_vr = vr_game = 0;
+    music_thread(NULL); CHECK(music_ready[0] && music_ready[1]);     /* records them if they are not there yet */
+    SAVE("accueil", 1.0);
+    CHECK(choose(IN_RIGHT, 0) == A_NONE && sel == 1);
+    CHECK(choose(IN_PLAY, 0) == A_PLAY && last_game == 1);
+    choose(IN_DOWN, 0); CHECK(sel == S_VR);
+    SAVE("accueil-vr", 1.4);
+    choose(IN_DOWN, 0); CHECK(sel == S_GITHUB && choose(IN_PLAY, 0) == A_GITHUB);
+    choose(IN_RIGHT, 0); CHECK(sel == S_UPDATE && choose(IN_PLAY, 0) == A_UPDATE);
+    choose(IN_UP, 0); choose(IN_PLAY, 0); CHECK(page == PAGE_VRGAMES && sel == 0);
+    headset = 1; SAVE("vr-choix", 1.0);
+    choose(IN_RIGHT, 0); CHECK(sel == 1);
+    SAVE("vr-choix-empire", 1.2);
+    CHECK(choose(IN_PLAY, 0) == A_NONE && page == PAGE_VR && vr_game == 1 && !waiting);
+    SAVE("vr-empire", 2.0);
+    for (int i = 0; i < 8; i++) { char n[16]; snprintf(n, sizeof n, "tour-emp-%d", i); SAVE(n, i * 6.283185 / 8 / 0.45); }
+    choose(IN_QUIT, 0); CHECK(page == PAGE_VRGAMES && sel == 1);      /* back on its card */
+    choose(IN_LEFT, 0); choose(IN_PLAY, 0); CHECK(page == PAGE_VR && sel == 0 && vr_game == 0);
+    headset = 1; SAVE("vr-borne", 2.0);
+    for (int i = 0; i < 8; i++) { char n[16]; snprintf(n, sizeof n, "tour-%d", i); SAVE(n, i * 6.283185 / 8 / 0.45); }
+    choose(IN_RIGHT, 0); CHECK(sel == 1);
+    headset = 0; SAVE("vr-full", 3.0);
+    choose(IN_PLAY, 0); CHECK(waiting == 2 && ticket != there);
+    SAVE("vr-attente", 4.0);
+    choose(IN_PLAY, 0); CHECK(waiting == 2);                          /* a stray button does not cancel */
+    CLICK(245.0f, -136.0f); CHECK(waiting == 2);
+    choose(IN_QUIT, 0); CHECK(!waiting && page == PAGE_VR && sel == 1);
+    CLICK(-235.0f, -136.0f); CHECK(waiting == 1);
+    CLICK(0.0f, -258.0f); CHECK(!waiting && page == PAGE_VR && sel == 0);
+    CLICK(0.0f, -258.0f); CHECK(page == PAGE_VRGAMES && sel == 0);
+    CLICK(0.0f, -258.0f); CHECK(page == PAGE_GAMES && sel == S_VR);
+    CLICK(0.0f, -112.0f); CHECK(page == PAGE_VRGAMES);
+    CLICK(228.0f, 14.0f); CHECK(page == PAGE_VR && vr_game == 1); choose(IN_QUIT, 0);
+    CLICK(-228.0f, 14.0f); CHECK(page == PAGE_VR && vr_game == 0);
+    choose(IN_QUIT, 0); CHECK(page == PAGE_VRGAMES);
+    choose(IN_QUIT, 0); CHECK(page == PAGE_GAMES);
+    CHECK(CLICK(-215.0f, 98.0f) == A_PLAY && sel == 0);
+    vr_missing = 1; CHECK(CLICK(0.0f, -112.0f) == A_UPDATE && page == PAGE_GAMES); vr_missing = 0;
+    CHECK(CLICK(500.0f, 0.0f) == A_NONE);                             /* outside every zone */
+    CHECK(choose(IN_BACK, 0) == A_NONE && page == PAGE_GAMES);        /* Y: back, never out */
+    sel = S_VR; choose(IN_PLAY, 0); choose(IN_PLAY, 0); CHECK(page == PAGE_VR);
+    choose(IN_PLAY, 0); CHECK(waiting); choose(IN_BACK, 0); CHECK(!waiting && page == PAGE_VR);
+    choose(IN_BACK, 0); CHECK(page == PAGE_VRGAMES); choose(IN_BACK, 0); CHECK(page == PAGE_GAMES);
+    CHECK(choose(IN_QUIT, 0) == A_QUIT);
+    for (int i = -1; i < 2; i++) {
+        vr_settings(i);
+        CHECK((GetEnvironmentVariableA("RELIEF_VR", NULL, 0) != 0) == (i >= 0) && (GetEnvironmentVariableA("RELIEF_CABINE", NULL, 0) != 0) == (i == 0));
+    }
+    LOG_INFO("menu test: %d failed", bad);
+    return bad != 0;
+}
+
+/* script: NULL, or where the hidden self-check leaves its pictures (see run_script) */
+int selector_main(HINSTANCE hInstance, const char *script)
 {
     WNDCLASS wc;
     DWORD style = WS_OVERLAPPEDWINDOW;
     RECT wr = { 0, 0, 1280, 720 };
     char path[MAX_PATH], *slash;
-    int sel, prev = -1, start_full, away = 0;
+    int prev = -1, start_full, away = 0;
     LARGE_INTEGER freq, t0, now;
     double last = 0.0;
 
@@ -687,19 +1393,23 @@ int selector_main(HINSTANCE hInstance)
         if (s) free(s);
     }
     install_joystick();
-    sel = get_config_int("main", "last", 0) ? 1 : 0;
+    sel = last_game = get_config_int("main", "last", 0) ? 1 : 0;
+    last_vr = get_config_int("main", "last_vr", 0) ? 1 : 0;
     start_full = get_config_int("main", "fullscreen", 1) != 0;
     set_config_int("main", "fullscreen", start_full);
     music_on = get_config_int("main", "music", 1) != 0;
     set_config_int("main", "music", music_on);
     load_games();
-    if (music_on) prepare_music(games[0].exe);
+    if (music_on && !script) CloseHandle(CreateThread(NULL, 0, music_thread, NULL, 0, NULL));
 
     for (int i = 0; i < N_STARS; i++) { star_x[i] = frand() * 2 - 1; star_y[i] = frand() * 2 - 1; star_z[i] = frand(); }
+    vr_settings(-1);
+    if (!script) { SetCurrentDirectoryA(exe_dir); look_for_vr_files(); }      /* the VR files are opened by name */
+    if (script) { int rc = run_script(script); beam_shutdown(); remove_joystick(); DeleteGLContext(); log_close(); return rc; }
     ShowWindow(hWnd, SW_SHOW);
     SetForegroundWindow(hWnd);
     if (start_full) ToggleFullscreen();
-    music(1);
+    CloseHandle(CreateThread(NULL, 0, probe_thread, NULL, 0, NULL));
     CloseHandle(CreateThread(NULL, 0, check_thread, NULL, 0, NULL));
     timeBeginPeriod(1);
     QueryPerformanceFrequency(&freq);
@@ -714,13 +1424,9 @@ int selector_main(HINSTANCE hInstance)
         in = read_inputs();
         edge = prev < 0 ? 0 : in & ~prev;        /* nothing held at start (or on return) counts */
         prev = in;
-        if (edge & IN_QUIT) break;
-        if (edge & IN_LEFT) sel = sel < 2 ? 0 : 2;          /* 0, 1: the games; 2, 3: the buttons */
-        if (edge & IN_RIGHT) sel = sel < 2 ? 1 : 3;
-        if (edge & IN_DOWN) sel |= 2;
-        if (edge & IN_UP) sel &= 1;
-        if ((edge & IN_PLAY) && sel == 2) {        /* step out of fullscreen so the browser shows */
-            music(0);
+        const int act = choose(edge, read_pointer());
+        if (act == A_QUIT) break;
+        if (act == A_GITHUB) {                     /* step out of fullscreen so the browser shows */
             if (IsFullscreen()) ToggleFullscreen();
             ShowWindow(hWnd, SW_MINIMIZE);
             open_github();
@@ -730,12 +1436,11 @@ int selector_main(HINSTANCE hInstance)
         if (away && !IsIconic(hWnd) && GetForegroundWindow() == hWnd) {   /* back from the browser */
             away = 0;
             if (start_full && !IsFullscreen()) ToggleFullscreen();
-            music(1);
             prev = -1;
         }
-        if ((edge & IN_PLAY) && sel == 3) {
-            snprintf(status_msg, sizeof status_msg, "CHECKING FOR UPDATES...");
-            draw(sel, t, 0.0f);
+        if (act == A_UPDATE) {
+            snprintf(status_msg, sizeof status_msg, "UPDATING - THE DOWNLOAD CAN TAKE A MINUTE...");
+            draw(t, 0.0f);
             glSwap();
             if (update()) {
                 char self[MAX_PATH];
@@ -746,17 +1451,31 @@ int selector_main(HINSTANCE hInstance)
             prev = -1;
             continue;
         }
-        if (edge & IN_PLAY) {
-            set_config_int("main", "last", sel);
-            LOG_INFO("playing %s (input %d)", games[sel].title, dbg_src);
-            music(0);
+        if (music_wanted >= 0 && music_ready[music_wanted]) music(music_wanted);
+        if (act == A_PLAY || (waiting && there == ticket)) {
+            const int mode = waiting - 1, g = mode < 0 ? sel : vr_game;
+            char a[32];
+            int rc;
+            set_config_int("main", "last", last_game);
+            set_config_int("main", "last_vr", last_vr);
+            LOG_INFO("playing %s, %s (input %d)", games[g].title, mode < 0 ? "flat" : vr_modes[mode].label, dbg_src);
+            if (mode >= 0) { draw(t, 0.0f); glSwap(); }              /* STARTING */
+            InterlockedExchange(&playing, 1);
+            music(-1);
             if (IsFullscreen()) ToggleFullscreen();
             ShowWindow(hWnd, SW_HIDE);
-            { char a[32]; snprintf(a, sizeof a, "--game %s", games[sel].id); run_game(games[sel].exe, a, INFINITE); }
+            snprintf(a, sizeof a, "--game %s", games[g].id);
+            vr_settings(mode);
+            rc = run_game(games[g].exe, a, INFINITE);
+            vr_settings(-1);
+            waiting = 0;
+            sel = mode < 0 ? g : mode;
+            vr_failed = mode >= 0 && rc;
+            InterlockedExchange(&playing, 0);
             ShowWindow(hWnd, SW_SHOW);
             SetForegroundWindow(hWnd);
             if (start_full) ToggleFullscreen();
-            music(1);
+            music(page == PAGE_VR ? vr_game : -1);
             memset(key, 0, sizeof key);
             mouse_b = 0;
             prev = -1;                           /* the key that quit the game must not act here */
@@ -765,12 +1484,12 @@ int selector_main(HINSTANCE hInstance)
             continue;
         }
         if (IsIconic(hWnd)) { Sleep(50); continue; }      /* minimised: nothing to draw */
-        draw(sel, t, (float)(t - last));
+        draw(t, (float)(t - last));
         last = t;
         glSwap();
     }
 
-    music(0);
+    music(-1);
     timeEndPeriod(1);
     beam_shutdown();
     remove_joystick();

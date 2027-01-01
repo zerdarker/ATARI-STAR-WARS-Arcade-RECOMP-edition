@@ -25,6 +25,8 @@ typedef struct {
     int32_t x, y;        /* beam position after the instruction, 16.16 */
     uint8_t color;       /* 3 bits: 4 red, 2 green, 1 blue */
     uint8_t z;           /* 0 = beam off */
+    uint16_t depth;      /* relief essai: distance of a TIE stroke, 0 = none */
+    uint16_t at;         /* where in the list it, or the drawing it belongs to, was called */
 } avg_point;
 
 typedef struct {
@@ -41,6 +43,8 @@ typedef struct {
     uint8_t  scale, bin_scale;
     uint8_t  intensity, color;
     uint8_t  op;
+    uint16_t top_addr;             /* relief essai: same, outside any subroutine */
+    uint16_t ram_addr;             /* relief essai: last instruction fetched from vector RAM */
     uint8_t  halt;                 /* the state machine's halt flip-flop */
     int32_t  xpos, ypos;
 
@@ -60,6 +64,20 @@ typedef struct {
     /* totals */
     uint32_t n_go, n_reset, n_halts, n_overflow, n_jump0;
 } avg;
+
+/* relief essai: depth per object point, and per 4-byte vector written by the game */
+extern uint16_t relief_point[64];
+extern int16_t relief_px[64], relief_py[64];
+extern uint16_t relief_pz[64];
+/* depth codes along a laser bolt: RELIEF_BOLT + k once k halves of the way to the sight are done, + 7 at the sight */
+#define RELIEF_BOLT 0x7F00
+#define RELIEF_SIGHT 0x7F08   /* the sight itself */
+void relief_corners(uint16_t from, uint16_t to, int n, int yoff);
+/* which stroke of which ship a vector is, 0 = not said: see relief_ids() */
+extern uint32_t relief_name[0x2000];
+void relief_tag(uint16_t addr, uint16_t w0, uint16_t w1, uint16_t depth);
+/* every word of [from, to) of a display list just written; reads the vector RAM the AVG was given */
+void relief_range(uint16_t from, uint16_t to, uint16_t depth);
 
 void avg_init(avg *a, const uint8_t *prom, const uint8_t *mem);
 void avg_reset(avg *a, uint64_t now);          /* VGSTOP, and power-on */

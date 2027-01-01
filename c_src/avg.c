@@ -34,6 +34,79 @@
 #define XDAC_XOR 0x200
 #define YDAC_XOR 0x200
 
+static const uint8_t *relief_mem;
+uint16_t relief_point[64];
+static struct { uint16_t w0, w1, depth; uint8_t one; } relief_vec[0x2000];
+
+uint32_t relief_name[0x2000];
+
+void relief_tag(uint16_t addr, uint16_t w0, uint16_t w1, uint16_t depth)
+{
+    relief_vec[(addr >> 1) & 0x1fff].w0 = w0;
+    relief_vec[(addr >> 1) & 0x1fff].w1 = w1;
+    relief_vec[(addr >> 1) & 0x1fff].depth = depth;
+    relief_vec[(addr >> 1) & 0x1fff].one = 0;
+    relief_name[(addr >> 1) & 0x1fff] = 0;
+}
+
+void relief_range(uint16_t from, uint16_t to, uint16_t depth)
+{
+    unsigned a;
+    const uint8_t *mem = relief_mem;
+    for (a = from; a < to && a < 0x3000; a += 2) {
+        relief_tag((uint16_t)a, (uint16_t)((mem[a] << 8) | mem[a + 1]), (uint16_t)((mem[a + 2] << 8) | mem[a + 3]), depth);
+        relief_vec[a >> 1].one = (a + 2 >= to);   /* the word after the range is not written yet */
+    }
+}
+
+/* relief essai: a trench panel is a flat piece of wall, so each corner needs its own distance.
+ * Follows the pen through the long vectors and gives each one the distance of the nearest projected point. */
+int16_t relief_px[64], relief_py[64];
+uint16_t relief_pz[64];
+
+void relief_corners(uint16_t from, uint16_t to, int n, int yoff)
+{
+    const uint8_t *mem = relief_mem;
+    unsigned a = from;
+    int x = 0, y = -yoff, i;
+    if (n > 64) n = 64;
+    while (a + 3 < to && a + 3 < 0x3000) {
+        const uint16_t w0 = (uint16_t)((mem[a] << 8) | mem[a + 1]), w1 = (uint16_t)((mem[a + 2] << 8) | mem[a + 3]);
+        long best = -1;
+        uint16_t z = 0;
+        if ((w0 >> 13) == 4) { x = 0; y = -yoff; a += 2; continue; }   /* CNTR */
+        if ((w0 >> 13) != 0) { a += 2; continue; }                     /* colour, scale */
+        y += (int)((w0 & 0x1fff) ^ 0x1000) - 0x1000;
+        x += (int)((w1 & 0x1fff) ^ 0x1000) - 0x1000;
+        for (i = 0; i < n; i++) {
+            const long dx = x - relief_px[i], dy = y - relief_py[i], d = dx * dx + dy * dy;
+            if (best < 0 || d < best) { best = d; z = relief_pz[i]; }
+        }
+        if (z) relief_tag((uint16_t)a, w0, w1, (int16_t)z < 0x400 ? 0x400 : z);   /* at or behind the eye: very near */
+        a += 4;
+    }
+}
+
+static int relief_miss(const avg *a, unsigned i)
+{
+    if (i > 0x3ffc) return 1;
+    if (((a->mem[i] << 8) | a->mem[i + 1]) != relief_vec[i >> 1].w0) return 1;
+    return !relief_vec[i >> 1].one && ((a->mem[i + 2] << 8) | a->mem[i + 3]) != relief_vec[i >> 1].w1;
+}
+
+/* the tag only counts if vector memory still holds the words it was made for */
+static uint16_t relief_depth(avg *a)
+{
+    unsigned i = a->ram_addr & 0x3fff;
+    /* a stamp the program keeps in vector RAM has no tag of its own: it takes its caller's */
+    if (a->sp && relief_miss(a, i)) i = a->top_addr & 0x3fff;
+    a->vect[a->nvect - 1].at = (uint16_t)i;
+    if (i > 0x3ffc) return 0;
+    if (((a->mem[i] << 8) | a->mem[i + 1]) != relief_vec[i >> 1].w0) return 0;
+    if (!relief_vec[i >> 1].one && ((a->mem[i + 2] << 8) | a->mem[i + 3]) != relief_vec[i >> 1].w1) return 0;
+    return relief_vec[i >> 1].depth;
+}
+
 static void add_point(avg *a, int32_t x, int32_t y, uint8_t color, uint8_t z)
 {
     if (a->nvect < AVG_MAXVECT) {
@@ -41,6 +114,8 @@ static void add_point(avg *a, int32_t x, int32_t y, uint8_t color, uint8_t z)
         a->vect[a->nvect].y = y;
         a->vect[a->nvect].color = color;
         a->vect[a->nvect].z = z;
+        a->vect[a->nvect].depth = 0;
+        a->vect[a->nvect].at = 0;
         a->nvect++;
     } else {
         a->n_overflow++;
@@ -58,6 +133,8 @@ static int avg_latch1(avg *a)
 {
     a->dvy12 = (a->data >> 4) & 1;
     a->op = a->data >> 5;
+    if (a->pc < 0x3000) a->ram_addr = a->pc & ~1;   /* vector ROM pictures keep their caller's */
+    if (a->sp == 0) a->top_addr = a->ram_addr;
     a->int_latch = 0;
     a->dvy = (uint16_t)((a->dvy12 << 12) | ((a->data & 0xf) << 8));
     a->dvx = 0;
@@ -175,6 +252,7 @@ static int starwars_strobe3(avg *a)
         int z = ((a->int_latch >> 1) * a->intensity) >> 3;
         if (z > 0xff) z = 0xff;
         add_point(a, a->xpos, a->ypos, a->color & 7, (uint8_t)z);
+        if (a->nvect) a->vect[a->nvect - 1].depth = relief_depth(a);
     }
     return cycles;
 }
@@ -194,6 +272,7 @@ void avg_init(avg *a, const uint8_t *prom, const uint8_t *mem)
     memset(a, 0, sizeof *a);
     a->prom = prom;
     a->mem = mem;
+    relief_mem = mem;
     a->xpos = XCENTER;
     a->ypos = YCENTER;
     avg_reset(a, 0);

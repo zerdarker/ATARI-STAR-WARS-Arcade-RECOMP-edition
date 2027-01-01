@@ -18,10 +18,13 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <deque>
 #include <vector>
+#include "relief_pair.h"
 #include "board.h"
 #include "port.h"
 #include "platform/sw_platform.h"
+#include "platform/windows/vr_hands.h"
 extern "C" {
 #include "c012294.h"
 }
@@ -29,6 +32,8 @@ extern "C" {
 
 #define CPU_HZ      1512000.0
 #define PHASE       0x4841u
+#define POT_PITCH   0x4866u      /* RHEOP, RHEOY: the lowest count seen; two bytes on, the spread */
+#define POT_YAW     0x486Fu
 
 static sw_app_opts opt;
 static char err[300];
@@ -137,6 +142,7 @@ static void widescreen_guns(void)
 /* ------------------------------------------------------------------ */
 /* sound: four POKEYs and the speech chip, on the sound board's clock   */
 /* ------------------------------------------------------------------ */
+static const bool vr = getenv("RELIEF_VR") != NULL;
 static ad_pokey pokey[4];
 static uint64_t pokey_cyc;                  /* the sound-board cycle the POKEYs have been clocked to */
 static int audio_live;
@@ -163,9 +169,12 @@ static void pokey_hook(int chip, int reg, uint8_t v)
 
 static void tms_hook(short s) { tms_ring[tms_w++ & (TMS_RING - 1)] = s; }
 
+static void sound_follow(uint32_t frames);       /* sound_place.h */
+static const bool sound_apart = vr && !getenv("RELIEF_CABINE");     /* the cabinet plays the sum */
+
 static void audio_pump(void)
 {
-    static int16_t buf[4][2048], mix[2048];
+    static int16_t buf[4][2048], part[8][2048], mix[2048], speech[2048];
     pokeys_to(SW.snd_cyc);
     for (;;) {
         uint32_t n = 2048;
@@ -174,14 +183,29 @@ static void audio_pump(void)
             if (a < n) n = a;
         }
         if (n == 0) break;
+        if (sound_apart) for (int i = 0; i < 8; i++) ad_pokey_audio_peek_channel(&pokey[i / 4], i & 3, part[i], (int)n);
         for (int i = 0; i < 4; i++) ad_pokey_audio_read(&pokey[i], buf[i], (int)n);
         for (uint32_t k = 0; k < n; k++) {
-            /* the speech sample for this output sample: 8 kHz held, a few samples behind */
-            uint64_t idx = (out_n + k) * 8000u / SW_AUDIO_RATE;
+            /* the speech sample for this output sample: 8400 Hz held, a few samples behind */
+            uint64_t idx = (out_n + k) * 8400u / SW_AUDIO_RATE;
             if (idx < tms_w && tms_w - idx < TMS_RING) tms_last = tms_ring[idx & (TMS_RING - 1)];
+            speech[k] = tms_last;
             int v = ((int)buf[0][k] + buf[1][k] + buf[2][k] + buf[3][k]) * opt.pokey_volume / 400
                   + (int)tms_last * opt.speech_volume / 200;
             mix[k] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
+        }
+        if (vr) {                                /* the same levels, but each channel has its own place */
+            static float voice[PLAT_VR_SOURCES][2048];
+            static const float *const src[PLAT_VR_SOURCES] = { voice[0], voice[1], voice[2], voice[3], voice[4], voice[5], voice[6], voice[7], voice[8], voice[9], voice[10] };
+            for (int i = 0; i < 10; i++) {
+                const int16_t *pcm = i >= 8 ? buf[i - 6] : sound_apart ? part[i] : i & 3 ? NULL : buf[i / 4];
+                if (pcm) for (uint32_t k = 0; k < n; k++) voice[i][k] = (float)pcm[k] * opt.pokey_volume / 400 / 32768;
+            }
+            for (uint32_t k = 0; k < n; k++) voice[10][k] = (float)speech[k] * opt.speech_volume / 200 / 32768;
+            sound_follow(n);
+            plat_vr_audio(src, (int)n);
+            out_n += n;
+            continue;
         }
         out_n += n;
         plat_audio_push(mix, (int)n);            /* the backend drops it when it has no stream */
@@ -191,32 +215,103 @@ static void audio_pump(void)
 /* ------------------------------------------------------------------ */
 /* picture: the display list the vector generator has just drawn        */
 /* ------------------------------------------------------------------ */
-static uint64_t shown_run = ~0ull;
+static bool text_screen(void) { return main_mem()[PHASE] <= 0x10; }
+static bool in_trench(void) { return main_mem()[PHASE] >= 0x2E; }
+#define RESULT_MAX 150
+/* entering your initials: on the letters, not behind them (the choice of a wave has its own distances) */
+static float aim_under(const std::vector<relief_stroke> &, float, float) { return text_screen() && main_mem()[PHASE] != 0x0E ? 2.0f : 0.5f; }
+static double machine_ms(void) { return (double)port_cycles() / (CPU_HZ / 1000.0); }
+#include "relief_show.h"
 
-static void vg_hook(int go)
+/* ------------------------------------------------------------------ */
+/* the headset's sound: which thing makes each effect                   */
+/* ------------------------------------------------------------------ */
+#include "sound_place.h"
+
+static bool torpedo_live(unsigned rec, float u[3]) { vector_at(rec + 1, u); return main_mem()[rec] != 0; }
+
+/* the main program sends a command: what it is about is still in its pointers */
+static void sound_from(unsigned cmd)
 {
-    (void)go;
-    const avg *a = &SW.vg;
-    if (a->nvect == 0 || a->run_start == shown_run) return;
-    shown_run = a->run_start;
-    plat_video_begin();
+    /* the channels each effect takes, $26 to $3B: POKEY 0's four, then POKEY 1's (the sound program's masks, L72D1-L73AE) */
+    static const uint8_t takes[] = { 0xA4, 0xFF, 0x10, 0x01, 0x0C, 0x0C, 0x08, 0x47, 0x0C, 0x10, 0x10, 0x10, 0x10, 0xA0, 0x80, 0x10, 0x60, 0x60, 0x0C, 0x04, 0x03, 0x01 };
+    const uint8_t phase = main_mem()[PHASE];
+    float u[3], v[3];
+    if (cmd >= 3 && cmd <= 0x1A) {                                   /* speech; $04: a TIE roars past, by the speech chip */
+        const unsigned s = passing_ship(0x4900, 0x4B38);
+        if (cmd == 4 && s) sound_at(LIVE_SPEECH, ship_live, s, NULL); else sound_usual(LIVE_SPEECH);
+    }
+    if (cmd < 0x26 || cmd >= 0x26 + sizeof takes) return;
+    const unsigned t = takes[cmd - 0x26];
+    switch (cmd) {
+    case 0x36: case 0x39: sound_at(t, gun_live, addr_at(0x48A8), NULL); break;          /* a TIE, a tower, a turret fires: follow the shot (GN_PTR) */
+    case 0x34: case 0x37: sound_at(t, gun_live, addr_at(0x48CA), NULL); break;          /* you hit that shot (CL_GP) */
+    case 0x33: vector_at(0x5018, v); sound_seen(t, v); break;                           /* it hits your shield: where it crossed the picture */
+    case 0x35:                                                                          /* an explosion */
+        if (in_trench()) {                                                              /* on a wall: depth LZ_PNX, direction of the sight then */
+            v[0] = fmaxf(16, (float)(int16_t)(addr_at(0x48C0) - addr_at(0x5098)) / 2);
+            v[1] = v[0] * word_at(0x48B3) / 512; v[2] = v[0] * word_at(0x48B5) / 512;
+            sound_seen(t, v);
+        } else {                                                                        /* a ship (CL_AP: it is back elsewhere at once, do not follow); a tower, a bunker (M_XT) */
+            if (phase < 0x28) ship_live(addr_at(0x48C2), u); else vector_at(0x5018, u);
+            sound_at(t, NULL, 0, u);
+        }
+        break;
+    case 0x26: case 0x2C:                                                               /* you crash into it; a tower goes past */
+        vector_at(0x5000, v);
+        if (in_trench()) v[1] = 0;                                                      /* a force field is as wide as the trench */
+        v[2] = 0;
+        sound_seen(t, v);
+        break;
+    case 0x2A: case 0x2E: sound_at(t, ship_live, passing_ship(0x4900, 0x4B38), NULL); break;    /* a TIE passes you (Q_PBB) */
+    case 0x2B: break;                                                                   /* it stops: the same place */
+    case 0x2D: sound_at(t, torpedo_live, 0x4845, NULL); break;                          /* the torpedo (PT_LIV) */
+    case 0x3A: sound_cockpit(t, main_mem()[0x4B1B] & 1 ? -1.4f : 1.4f, -0.3f, 2.4f); break;     /* your guns take turns (LZ_ALT) */
+    default: sound_usual(t); break;
+    }
+}
+static void sound_io(int cpu, int write, unsigned a, unsigned d) { if (!cpu && write && a == 0x4400) sound_from(d); }
+
+/* the picture's lit strokes, with the nearness of both ends */
+static void read_strokes(const avg *a, std::vector<relief_stroke> &out)
+{
+    out.clear();
     float px = 125.0f, py = 140.0f;
-    int lit = 0;
+    bool lit = false;
+    static std::vector<unsigned> dist;
+    stroke_depths(a, dist);
     for (uint32_t i = 0; i < a->nvect; i++) {
         const avg_point *p = &a->vect[i];
         float x = (float)p->x / 65536.0f, y = (float)p->y / 65536.0f;
+        const unsigned d = dist[i];
         if (p->z) {
             uint32_t rgb = 0xFF000000u | ((p->color & 4) ? 0xFFu : 0) | ((p->color & 2) ? 0xFF00u : 0)
                          | ((p->color & 1) ? 0xFF0000u : 0);
-            plat_video_line(px, py, x, y, rgb, p->z);
-            lit++;
+            /* relief essai: one picture per eye, side by side. Far strokes part outwards, near ones cross,
+             * strokes the game gives no distance (HUD, lasers) stay on the screen plane. */
+            const unsigned d0 = (i && a->vect[i - 1].depth) ? a->vect[i - 1].depth : d;
+            float w0 = d0 && d ? nearness(d0) : 1, w1 = d0 && d ? nearness(d) : 1;
+            const bool menu = main_mem()[PHASE] <= 0x10 && p->depth != 0x7FFF;   /* all but the stars */
+            const bool front = menu || (!p->depth && py < 47.5f && y < 47.5f);
+            if (front) w0 = w1 = 2;   /* menu screens, and score/shield/wave: foreground */
+            if (menu && (main_mem()[PHASE] == 5 || main_mem()[PHASE] == 6) && py > 37 && y > 37) {
+                /* the banner: the logo and the story lie on one slope that vanishes at VGLIMT, y = 38: from the front to the stars */
+                w0 = 0.1f + 1.9f * fmaxf(py - 38, 0) / 242;
+                w1 = 0.1f + 1.9f * fmaxf(y - 38, 0) / 242;
+            }
+            if (main_mem()[PHASE] == 0x0E && !p->depth) {   /* wave select: the three Death Stars and their labels stand out, the rest sits on the screen */
+                const bool choice = y > 80 && y < 258 && !(y < 165 && fabsf(x - 125) < 25);   /* middle top is the countdown */
+                w0 = w1 = choice ? 1.7f : 1.0f;
+            }
+            if (vr && main_mem()[PHASE] >= 0x2E && d0 && d && d < RELIEF_BOLT && !front) { w0 *= VR_TRENCH; w1 *= VR_TRENCH; }
+            if (d || !off_tube(px, py, x, y))
+                out.push_back({ px, py, x, y, w0, w1, rgb, p->z, lit, d > RELIEF_BOLT && d < RELIEF_BOLT + 8, d == RELIEF_SIGHT, p->depth && p->at < 0x3000 ? relief_name[p->at >> 1] : 0 });
         }
+        lit = p->z != 0;
         px = x; py = y;
     }
-    plat_video_present();
-    st.pictures++;
-    st.points = lit;
 }
+
 
 /* ------------------------------------------------------------------ */
 /* script: a tests/scenarios file (tests/refrun.cpp's format)           */
@@ -276,7 +371,9 @@ static void apply_script(unsigned pass)
         switch (s.kind) {
         case SC_BYTE:    *s.port = s.val; break;
         case SC_BIT_LOW: *s.port = (uint8_t)(s.val ? (*s.port & ~s.mask) : (*s.port | s.mask)); break;
-        case SC_POKE:    if (s.addr >= 0x4800 && s.addr < 0x6000) main_mem()[s.addr] = s.val; break;
+        case SC_POKE:    if (s.addr >= 0x4800 && s.addr < 0x6000) main_mem()[s.addr] = s.val; 
+                         else if (s.addr == 0x4400) { riot_porta_in_set(&SW.riot, 0x80, 0x80); SW.sound_data = s.val; }   /* a command to the sound board */
+                         break;
         case SC_RESET:   reset_request = 1; break;
         default:         st.script_ended = 1; break;
         }
@@ -315,11 +412,13 @@ int sw_app_init(const sw_app_opts *o)
     SW.vg_hook = vg_hook;
     SW.pokey_hook = pokey_hook;
     SW.tms_hook = tms_hook;
+    if (sound_apart) SW.io_hook = sound_io;
     plat_nvram_read(SW.nv.eeprom, 0x100);        /* no file: a blank chip, and the program initialises it */
 
     for (int i = 0; i < 4; i++) {
         ad_pokey_init(&pokey[i], 1512000, SW_AUDIO_RATE);
         ad_pokey_set_measured_audio(&pokey[i], 20.0, 1.0);
+        ad_pokey_audio_split(&pokey[i], i < 2 && sound_apart);
     }
     audio_live = plat_audio_open(SW_AUDIO_RATE) == 0;
 
@@ -343,6 +442,7 @@ static void live_inputs(void)
     SW.snd_test = in.snd_test ? 0x00 : 0x10;
     SW.adc_in[0] = in.pitch;
     SW.adc_in[1] = in.yaw;
+    if (in.point) point_sight(in.point_x, in.point_y);
 }
 
 void sw_app_run(double now_ms)
