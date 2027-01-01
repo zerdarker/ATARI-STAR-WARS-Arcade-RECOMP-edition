@@ -1,3 +1,5 @@
+**English** · [Français](README.fr.md)
+
 # ATARI Star Wars Arcade — Recomp Edition
 
 **Star Wars (1983)** and **The Empire Strikes Back (1985)**, Atari's vector
